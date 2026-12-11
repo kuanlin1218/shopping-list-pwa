@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f8f4">
+  <meta name="description" content="按商家整理購物清單，採買時逐項勾選。">
+  <title>分類購物清單</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap topbar">
+      <div class="brand"><img src="./icons/icon-192.png" alt="" width="42" height="42"> 購物清單</div>
+      <div class="header-actions">
+        <button type="button" class="quiet" id="install" hidden>安裝</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="overview" aria-labelledby="title">
+      <h1 id="title">分類購物清單</h1>
+    </section>
+    <nav class="store-navigation" aria-label="商家篩選" id="filters"></nav>
+    <div class="storage-alert" id="storage-alert" role="alert" hidden></div>
+    <div id="lists"></div>
+    <div class="add-store-action"><button type="button" class="primary" id="new-store" aria-label="新增商家">＋ 新增</button></div>
+    <div class="sr-only" id="announcement" role="status"></div>
+  </main>
+
+  <template id="store-template">
+    <section class="store-card">
+      <header class="store-header">
+        <form class="store-heading" novalidate>
+          <button type="button" class="handle store-handle" title="拖曳商家排序，或用方向鍵移動" hidden>≡</button>
+          <span class="store-mark" aria-hidden="true"></span>
+          <input class="store-name" name="store" aria-label="商家名稱" placeholder="輸入商家名稱" maxlength="50" required>
+          <p class="field-error" role="alert" hidden>請輸入商家名稱。</p>
+        </form>
+        <button type="button" class="row-button remove delete-store" aria-label="刪除商家" aria-expanded="false"><span class="trash-icon" aria-hidden="true"></span></button>
+      </header>
+      <div class="delete-store-confirm" role="group" aria-label="確認刪除商家與其中所有項目" hidden>
+        <div class="inline-actions">
+          <button type="button" class="row-button cancel-delete" aria-label="取消刪除"><span aria-hidden="true">×</span></button>
+          <button type="button" class="row-button danger-button confirm-delete" aria-label="確認刪除商家與其中所有項目"><span class="trash-icon" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <ul class="items" aria-label="購物項目"></ul>
+      <form class="add-item" novalidate hidden>
+        <input class="item-input" name="item" aria-label="項目名稱" placeholder="新增項目，例如牛奶" maxlength="100" required>
+        <div class="quantity">
+          <button type="button" class="step" data-step="-1" aria-label="減少數量">−</button>
+          <input name="quantity" aria-label="數量" value="1" maxlength="30" autocomplete="off">
+          <button type="button" class="step" data-step="1" aria-label="增加數量">+</button>
+        </div>
+        <div class="inline-actions">
+          <button type="button" class="quiet cancel-item">取消</button>
+          <button class="primary">新增</button>
+        </div>
+        <p class="field-error" role="alert" hidden>請輸入項目名稱。</p>
+      </form>
+      <div class="add-item-action"><button type="button" class="quiet new-item" aria-expanded="false">＋ 新增項目</button></div>
+    </section>
+  </template>
+
+  <template id="item-template">
+    <li class="item-row">
+      <button type="button" class="handle" title="拖曳排序，或用方向鍵移動">≡</button>
+      <input type="checkbox" class="check">
+      <input class="item-name" aria-label="項目名稱" maxlength="100">
+      <div class="quantity">
+        <button type="button" class="step" data-step="-1" aria-label="減少數量">−</button>
+        <input class="item-quantity" aria-label="數量" maxlength="30">
+        <button type="button" class="step" data-step="1" aria-label="增加數量">+</button>
+      </div>
+      <button type="button" class="row-button remove" aria-label="刪除項目"><span class="trash-icon" aria-hidden="true"></span></button>
+    </li>
+  </template>
+  <noscript><p class="wrap">請啟用 JavaScript 以使用購物清單。</p></noscript>
+</body>
+</html>
