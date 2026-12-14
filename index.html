@@ -28,12 +28,13 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 90px)}
 input,select,button{font:inherit;color:inherit;background:transparent;border:0;padding:8px 0;min-width:0}
 button{cursor:pointer;color:var(--accent)}
 h2{font-size:1.05rem;margin:22px 0 0}
-ul{list-style:none;margin:0;padding:0}
+ul{position:relative;list-style:none;margin:0;padding:0}
 .item-row{position:relative;overflow:hidden}
-.item-content{position:relative;background:var(--store-surface);touch-action:pan-y;transform:translateX(var(--swipe-offset,0px));transition:transform .18s ease}
+.item-content{position:relative;background:var(--store-surface);touch-action:pan-y;transform:translateX(var(--swipe-offset,0px)) scale(var(--drag-scale,1));transition:transform .18s ease,box-shadow .18s ease}
 .item-main{display:flex;align-items:center;gap:8px}
 .item-row.swiping .item-content{transition:none;user-select:none}
-.item-row.reordering .item-content{background:color-mix(in srgb,var(--accent) 18%,var(--store-surface))}
+.item-row.reordering{z-index:1;overflow:visible}
+.item-row.reordering .item-content{--drag-scale:1.02;border-radius:10px;box-shadow:0 6px 16px #0004,0 1px 3px #0003;background:color-mix(in srgb,var(--accent) 18%,var(--store-surface))}
 .swipe-actions{position:absolute;inset:0 0 0 auto;display:grid;place-items:center;width:72px;background:#b4232d}
 .swipe-actions .icon{width:44px;height:44px;color:#fff}
 .body{flex:1;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-width:0}
@@ -96,7 +97,10 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
 .item-main>.drag-handle{width:44px;height:44px;cursor:grab;touch-action:none;user-select:none}
 .reordering .drag-handle{cursor:grabbing}
 @media(pointer:coarse){.body>.inline-delete:not(:focus-visible){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);pointer-events:none}}
-@media(prefers-reduced-motion:reduce){.item-content{transition:none}}
+@media(prefers-reduced-motion:reduce){
+  .item-content{transition:none}
+  .item-row.reordering .item-content{--drag-scale:1}
+}
 @media(max-width:420px){
   .body{display:grid;grid-template-columns:minmax(0,1fr) 40px 44px;gap:0 4px}
   .body>input{grid-column:1;grid-row:1}
@@ -426,6 +430,8 @@ function bindSwipe(itemRow,content,actions){
 
 function bindSort(list,storeId){
   let drag,frame;
+  const animations=new WeakMap();
+  const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
   const sibling=(row,direction)=>{
     const next=direction<0?row.previousElementSibling:row.nextElementSibling;
     return next?.dataset.done===row.dataset.done?next:null;
@@ -438,16 +444,36 @@ function bindSort(list,storeId){
     save();
     $('gesture-status').textContent=`${byId.get(row.dataset.itemId).name} 已移到第 ${Array.from(list.children).indexOf(row)+1} 項`;
   }
+  function animateReorder(rows,move){
+    if(motionPreference.matches||typeof list.animate!=='function'){
+      for(const row of rows)animations.get(row)?.cancel();
+      move();
+      return;
+    }
+    const positions=Array.from(rows,row=>[row,row.getBoundingClientRect().top]);
+    for(const [row] of positions)animations.get(row)?.cancel();
+    move();
+    for(const [row,top] of positions){
+      const offset=top-row.getBoundingClientRect().top;
+      if(!offset)continue;
+      animations.set(row,row.animate([
+        {transform:`translateY(${offset}px)`},
+        {transform:'translateY(0)'}
+      ],{duration:180,easing:'ease-out'}));
+    }
+  }
+  function swap(row,neighbor,up){
+    animateReorder([row,neighbor],()=>{
+      if(up)neighbor.before(row);else neighbor.after(row);
+    });
+  }
   function moveRow(y){
-    const previous=sibling(drag.row,-1),next=sibling(drag.row,1);
-    if(previous){
-      const bounds=previous.getBoundingClientRect();
-      if(y<bounds.top+bounds.height/2){previous.before(drag.row);return true;}
-    }
-    if(next){
-      const bounds=next.getBoundingClientRect();
-      if(y>bounds.top+bounds.height/2){next.after(drag.row);return true;}
-    }
+    const {row}=drag,previous=sibling(row,-1),next=sibling(row,1);
+    const top=list.getBoundingClientRect().top;
+    // 用排版位置判斷換位，避免尚在移動的品項觸發回彈。
+    const middle=item=>top+item.offsetTop+item.offsetHeight/2;
+    if(previous&&y<middle(previous)){swap(row,previous,true);return true;}
+    if(next&&y>middle(next)){swap(row,next,false);return true;}
     return false;
   }
   function scrollAtEdge(){
@@ -486,7 +512,7 @@ function bindSort(list,storeId){
     row.classList.remove('reordering');
     if(!active||row.nextElementSibling===after)return;
     if(event.type==='pointerup')saveOrder(row);
-    else list.insertBefore(row,after);
+    else animateReorder(list.children,()=>list.insertBefore(row,after));
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])list.addEventListener(type,finish);
   list.addEventListener('keydown',event=>{
@@ -497,7 +523,7 @@ function bindSort(list,storeId){
     const next=sibling(row,up?-1:1);
     if(!next)return;
     openSwipe?.close();
-    if(up)next.before(row);else next.after(row);
+    swap(row,next,up);
     handle.focus();
     saveOrder(row);
   });
