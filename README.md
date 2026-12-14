@@ -55,10 +55,14 @@ npm run dev
 
 1. 從 VS Code 的專案終端機執行 `npm install`，再執行 `npx wrangler login`，在瀏覽器登入 Cloudflare。使用 Workers Free 與 D1 免費額度即可。[Workers 方案限制](https://developers.cloudflare.com/workers/platform/limits/) · [D1 用量與價格](https://developers.cloudflare.com/d1/platform/pricing/)
 2. 執行 `npx wrangler d1 create shopping-reminders`，把輸出的 `database_id` 填入 `wrangler.toml`，再執行 `npx wrangler d1 migrations apply shopping-reminders --remote`。[D1 指令](https://developers.cloudflare.com/workers/wrangler/commands/d1/)
-3. 執行 `npm run push:secrets -- https://你的帳號.github.io mailto:你的信箱`。網址請填 GitHub Pages 的來源，後面不加儲存庫路徑或斜線。啟用碼在產生的 `.push-data/cloudflare-secrets.json` 裡，欄位名是 `PUSH_ENROLLMENT_KEY`。請妥善保管這個檔案，避免公開私密金鑰或重新生成而使既有訂閱失效。
-4. 執行 `npx wrangler deploy`，再執行 `npx wrangler secret bulk .push-data/cloudflare-secrets.json`。開啟部署輸出的 `https://你的服務.workers.dev/api/push/config`，確認看得到 `publicKey` 和 `requiresKey`。[Wrangler 部署與秘密設定](https://developers.cloudflare.com/workers/wrangler/commands/workers/)
+3. 初次部署時執行 `npm run push:secrets -- https://你的帳號.github.io mailto:你的信箱`。網址填 GitHub Pages 的來源，後面不加儲存庫路徑或斜線。請妥善保管產生的 `.push-data/cloudflare-secrets.json`，重新生成金鑰會使既有訂閱失效。
+4. 執行 `npx wrangler deploy`。初次部署時，再執行 `npx wrangler secret bulk .push-data/cloudflare-secrets.json`。開啟 `https://你的服務.workers.dev/api/push/config`，確認回應含 `publicKey`，而且 `requiresKey` 為 `false`。[Wrangler 部署與秘密設定](https://developers.cloudflare.com/workers/wrangler/commands/workers/)
 5. 把 Worker 的 HTTPS 網域填入 `index.html` 的 `reminder-api-origin`，例如 `https://shopping-reminders.你的子網域.workers.dev`，再更新 GitHub Pages。保留原本的前端網址可沿用這台手機原有的清單資料。
-6. iPhone 從主畫面開啟清單，點待辦頁底部的「啟用通知」，輸入啟用碼並允許通知。新增一筆 3 分鐘後到期的待辦，選「準時」，等畫面顯示通知已啟用再關掉清單試收。Worker 每分鐘檢查排程，送達仍取決於排程觸發、網路與手機設定。[Cloudflare 排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+6. iPhone 從主畫面開啟清單，點待辦頁底部的「啟用通知」並允許通知。新增一筆 3 分鐘後到期的待辦，選「準時」，等畫面顯示通知已啟用再關掉清單試收。Worker 每分鐘檢查排程，送達仍取決於排程觸發、網路與手機設定。[Cloudflare 排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+
+公開啟用時，註冊按來源 IP 每分鐘限制 3 次，同步按裝置每分鐘限制 12 次，每台裝置最多同時排程 100 筆提醒。Cloudflare 頻率限制按機房近似計數。[Workers 頻率限制](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+
+既有 Worker 更新為公開啟用時，執行 `npx wrangler deploy` 即可套用。保留現有 VAPID 金鑰與 D1 資料庫。若要重新要求啟用碼，將 `PUSH_PUBLIC_ENROLLMENT` 改為 `"false"`，確定 Worker 仍有 `PUSH_ENROLLMENT_KEY` 秘密後重新部署。
 
 通知服務只接收此裝置的推播訂閱、待辦名稱和提醒排程。購買清單與照片留在裝置。離線修改後，請在恢復連線時開啟清單，讓改期或取消通知同步至伺服器。
 

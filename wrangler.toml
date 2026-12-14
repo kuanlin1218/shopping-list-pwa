@@ -3,6 +3,19 @@ main = "worker.js"
 compatibility_date = "2025-10-01"
 compatibility_flags = ["nodejs_compat"]
 
+[vars]
+PUSH_PUBLIC_ENROLLMENT = "true"
+
+[[ratelimits]]
+name = "PUSH_REGISTER_LIMIT"
+namespace_id = "46301"
+simple = { limit = 3, period = 60 }
+
+[[ratelimits]]
+name = "PUSH_SYNC_LIMIT"
+namespace_id = "46302"
+simple = { limit = 12, period = 60 }
+
 [triggers]
 crons = ["* * * * *"]
 

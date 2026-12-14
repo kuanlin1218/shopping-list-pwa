@@ -4,17 +4,25 @@ import { deliveryWindow,digest,HttpError,minute,secretMatches,validateReminders,
 
 const maxBody=262144;
 const maxBatch=6;
+const publicReminderLimit=100;
 
 function configuration(env){
   let privateJWK;
   try{privateJWK=JSON.parse(env.PUSH_VAPID_JWK);}catch{}
   const fields=['x','y','d'];
-  if(!env.PUSH_DB||!env.PUSH_ORIGIN||!env.PUSH_CONTACT||!env.PUSH_ENROLLMENT_KEY||privateJWK?.crv!=='P-256'
+  const publicEnrollment=env.PUSH_PUBLIC_ENROLLMENT==='true';
+  if(!env.PUSH_DB||!env.PUSH_ORIGIN||!env.PUSH_CONTACT||(!publicEnrollment&&!env.PUSH_ENROLLMENT_KEY)||privateJWK?.crv!=='P-256'
     ||privateJWK.kty!=='EC'||!fields.every(key=>typeof privateJWK[key]==='string'&&/^[\w-]{43}$/.test(privateJWK[key]))){
     throw new HttpError(503,'Cloudflare 通知服務尚未設定完成');
   }
   const publicKey=Buffer.concat([Buffer.from([4]),Buffer.from(privateJWK.x,'base64url'),Buffer.from(privateJWK.y,'base64url')]).toString('base64url');
-  return {db:env.PUSH_DB,privateJWK,publicKey,contact:env.PUSH_CONTACT,key:env.PUSH_ENROLLMENT_KEY};
+  return {db:env.PUSH_DB,privateJWK,publicKey,contact:env.PUSH_CONTACT,key:env.PUSH_ENROLLMENT_KEY,publicEnrollment};
+}
+
+async function requireCapacity(limiter,key){
+  if(!limiter||!key)throw new HttpError(503,'通知服務的頻率限制尚未就緒');
+  const {success}=await limiter.limit({key});
+  if(!success)throw new HttpError(429,'通知操作過於頻繁，請稍後再試');
 }
 
 async function readJson(request){
@@ -52,7 +60,8 @@ async function replaceReminders(db,device,jobs,now){
       ))
       ON CONFLICT(device,id) DO UPDATE SET title=excluded.title,due_label=excluded.due_label,
         retry_at=CASE WHEN send_at=excluded.send_at THEN retry_at ELSE excluded.retry_at END,
-        delivered=CASE WHEN send_at=excluded.send_at THEN delivered ELSE 0 END,send_at=excluded.send_at`
+        delivered=CASE WHEN send_at=excluded.send_at THEN delivered ELSE 0 END,send_at=excluded.send_at
+      WHERE reminders.title<>excluded.title OR reminders.due_label<>excluded.due_label OR reminders.send_at<>excluded.send_at`
     ).bind(device,snapshot,device,now,device)
   ]);
 }
@@ -68,22 +77,26 @@ export async function handlePushRequest(request,env,now=Date.now()){
     if(method==='OPTIONS')return new Response(null,{status:204,headers:{
       ...headers,'Access-Control-Allow-Methods':'GET, POST, PUT, DELETE','Access-Control-Allow-Headers':'Authorization, Content-Type'
     }});
-    const {db,publicKey,key}=configuration(env);
-    if(method==='GET'&&path==='/api/push/config')return respond({publicKey,requiresKey:true},200,headers);
+    const {db,publicKey,key,publicEnrollment}=configuration(env);
+    if(method==='GET'&&path==='/api/push/config')return respond({publicKey,requiresKey:!publicEnrollment},200,headers);
     if(method==='POST'&&path==='/api/push/devices'){
+      if(publicEnrollment)await requireCapacity(env.PUSH_REGISTER_LIMIT,request.headers.get('CF-Connecting-IP'));
       const body=await readJson(request);
-      if(!secretMatches(body?.key,key))throw new HttpError(403,'通知啟用碼不正確');
+      if(!publicEnrollment&&!secretMatches(body?.key,key))throw new HttpError(403,'通知啟用碼不正確');
       const subscription=validateSubscription(body?.subscription),token=randomBytes(32).toString('base64url');
-      await db.batch([
-        db.prepare('DELETE FROM devices WHERE endpoint=?').bind(subscription.endpoint),
-        db.prepare('INSERT INTO devices(token,endpoint,subscription) VALUES(?,?,?)')
-          .bind(digest(token),subscription.endpoint,JSON.stringify(subscription))
+      const serialized=JSON.stringify(subscription);
+      const [,created]=await db.batch([
+        db.prepare('DELETE FROM devices WHERE endpoint=? AND subscription=?').bind(subscription.endpoint,serialized),
+        db.prepare('INSERT INTO devices(token,endpoint,subscription) VALUES(?,?,?) ON CONFLICT(endpoint) DO NOTHING')
+          .bind(digest(token),subscription.endpoint,serialized)
       ]);
+      if(!created.meta.changes)throw new HttpError(409,'此推播訂閱已存在，請從原裝置停用後再啟用');
       return respond({token},201,headers);
     }
     if(path==='/api/push/reminders'&&['PUT','DELETE'].includes(method)){
       const bearer=request.headers.get('Authorization')?.match(/^Bearer ([\w-]{43})$/)?.[1];
       const device=bearer&&digest(bearer);
+      if(publicEnrollment&&device)await requireCapacity(env.PUSH_SYNC_LIMIT,device);
       if(!device||!await db.prepare('SELECT token FROM devices WHERE token=?').bind(device).first()){
         throw new HttpError(401,'請重新啟用此裝置的通知');
       }
@@ -93,24 +106,31 @@ export async function handlePushRequest(request,env,now=Date.now()){
       }
       const body=await readJson(request);
       const jobs=validateReminders(body?.reminders,now);
+      if(publicEnrollment&&jobs.length>publicReminderLimit)throw new HttpError(400,`每台裝置最多可排程 ${publicReminderLimit} 筆提醒`);
       await replaceReminders(db,device,jobs,now);
       return respond({scheduled:jobs.filter(job=>job.sendAt>now).length},200,headers);
     }
     throw new HttpError(404,'找不到通知功能');
   }catch(error){
     if(!error.status)console.error('通知 API 發生錯誤',error.code??error.name);
+    if(error.status===429)headers['Retry-After']='60';
     return respond({error:error.status?error.message:'通知服務暫時無法使用'},error.status??500,headers);
   }
 }
 
-async function sendPush(config,subscription,payload,ttl,topic){
-  const {buildPushHTTPRequest}=await import('@pushforge/builder');
-  const {endpoint,headers,body}=await buildPushHTTPRequest({
-    privateJWK:config.privateJWK,subscription,message:{
-      payload,adminContact:config.contact,options:{ttl,topic,urgency:'normal'}
-    }
+export async function buildReminderRequest(config,subscription,payload,ttl,topic){
+  const {default:webPush}=await import('web-push');
+  const details=webPush.generateRequestDetails(subscription,JSON.stringify(payload),{
+    vapidDetails:{subject:config.contact,publicKey:config.publicKey,privateKey:config.privateJWK.d},
+    contentEncoding:'aes128gcm',TTL:ttl,topic,urgency:'normal'
   });
+  const headers=new Headers(details.headers);
   headers.delete('content-length');
+  return {endpoint:details.endpoint,headers,body:details.body};
+}
+
+async function sendPush(config,subscription,payload,ttl,topic){
+  const {endpoint,headers,body}=await buildReminderRequest(config,subscription,payload,ttl,topic);
   const response=await fetch(endpoint,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(8000)});
   await response.body?.cancel();
   return response.status;
@@ -139,6 +159,7 @@ export async function dispatchReminders(env,send=sendPush,clock=Date.now){
         title:job.title,body:`${job.due_label} 到期`,tag:topic
       },ttl,topic);
     }catch(error){console.error('推播傳送待重試',error.code??error.name);}
+    if(status>=400)console.warn('推播服務拒收',status);
     if(status===404||status===410)await db.prepare('DELETE FROM devices WHERE token=?').bind(job.device).run();
     else if((status>=200&&status<300)||[400,413].includes(status))await finish.run();
   }

@@ -1,9 +1,27 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { generateKeyPairSync } from 'node:crypto';
+import { createECDH, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
-import worker,{ dispatchReminders,handlePushRequest } from '../worker.js';
+import worker,{ buildReminderRequest,dispatchReminders,handlePushRequest } from '../worker.js';
+
+test('outbound Apple Web Push uses RFC 8291 aes128gcm and the existing VAPID key',async()=>{
+  const {privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const privateJWK=privateKey.export({format:'jwk'});
+  const publicKey=Buffer.concat([Buffer.from([4]),Buffer.from(privateJWK.x,'base64url'),Buffer.from(privateJWK.y,'base64url')]).toString('base64url');
+  const receiver=createECDH('prime256v1');
+  receiver.generateKeys();
+  const subscription={endpoint:'https://web.push.apple.com/fixture',keys:{
+    p256dh:receiver.getPublicKey().toString('base64url'),auth:randomBytes(16).toString('base64url')
+  }};
+  const {endpoint,headers,body}=await buildReminderRequest({privateJWK,publicKey,contact:'mailto:test@example.org'},
+    subscription,{title:'test',body:'fixture'},120,'fixture');
+  assert.equal(endpoint,subscription.endpoint);
+  assert.equal(headers.get('Content-Encoding'),'aes128gcm');
+  assert.equal(headers.get('TTL'),'120');
+  assert.ok(headers.get('Authorization').endsWith(`k=${publicKey}`));
+  assert.equal(body[20],65,'the encrypted body carries a 65-byte uncompressed ECDH key');
+});
 
 function makeD1(){
   const sqlite=new DatabaseSync(':memory:');
@@ -15,7 +33,7 @@ function makeD1(){
       bind:(...values)=>statement(sql,values),
       first:async()=>query.get(...args)??null,
       all:async()=>({results:query.all(...args)}),
-      run:async()=>query.run(...args)
+      run:async()=>({meta:query.run(...args)})
     };
   }
   return {
@@ -23,8 +41,10 @@ function makeD1(){
     async batch(statements){
       sqlite.exec('BEGIN');
       try{
-        for(const query of statements)await query.run();
+        const results=[];
+        for(const query of statements)results.push(await query.run());
         sqlite.exec('COMMIT');
+        return results;
       }catch(error){sqlite.exec('ROLLBACK');throw error;}
     },
     close:()=>sqlite.close()
@@ -97,5 +117,56 @@ test('Cloudflare endpoint authenticates, atomically replaces reminders and deliv
     fail=410;
     await dispatchReminders(env,send,clock);
     assert.equal((await api('reminders','PUT',{reminders:[]})).status,401);
+  }finally{db.close();}
+});
+
+test('public enrollment isolates devices and applies rate and reminder limits',async()=>{
+  const db=makeD1();
+  const {privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const usedKeys=[];
+  const limiter={async limit({key}){usedKeys.push(key);return {success:true};}};
+  const blocked={async limit(){return {success:false};}};
+  const env={PUSH_DB:db,PUSH_ORIGIN:'https://list.example.org',PUSH_CONTACT:'mailto:test@example.org',
+    PUSH_PUBLIC_ENROLLMENT:'true',PUSH_REGISTER_LIMIT:limiter,PUSH_SYNC_LIMIT:limiter,
+    PUSH_VAPID_JWK:JSON.stringify(privateKey.export({format:'jwk'}))};
+  let now=Date.now();
+  const api=(path,method='GET',body,extraHeaders={})=>handlePushRequest(new Request(
+    'https://reminders.example.org/api/push/'+path,{
+      method,body:body&&JSON.stringify(body),headers:{'Content-Type':'application/json',
+        Origin:env.PUSH_ORIGIN,'CF-Connecting-IP':'192.0.2.1',...extraHeaders}
+    }),env,now);
+  const subscription=(name,auth=2)=>({endpoint:'https://web.push.apple.com/'+name,keys:{
+    p256dh:Buffer.alloc(65,1).toString('base64url'),auth:Buffer.alloc(16,auth).toString('base64url')
+  }});
+  const enroll=async name=>{
+    const response=await api('devices','POST',{subscription:subscription(name)});
+    assert.equal(response.status,201);
+    return 'Bearer '+(await response.json()).token;
+  };
+  const job=(id,title)=>({id,title,sendAt:now+1000,dueLabel:'今天 15:00'});
+  try{
+    assert.equal((await (await api('config')).json()).requiresKey,false);
+    const first=await enroll('first-device'),second=await enroll('second-device');
+    assert.ok(usedKeys.includes('192.0.2.1'));
+    const sendFor=(auth,jobs)=>api('reminders','PUT',{reminders:jobs},{Authorization:auth});
+    assert.equal((await sendFor(first,[job('same-id','第一台提醒')])).status,200);
+    assert.equal((await sendFor(second,[job('same-id','第二台提醒')])).status,200);
+    assert.equal((await api('reminders','PUT',{reminders:[]})).status,401);
+    assert.equal((await sendFor(first,Array.from({length:101},(_,i)=>job(String(i),'測試')))).status,400);
+    assert.equal((await api('devices','POST',{subscription:subscription('second-device',3)})).status,409);
+    assert.equal((await api('reminders','DELETE',undefined,{Authorization:first})).status,204);
+    now+=1100;
+    const sent=[];
+    await dispatchReminders(env,async(_config,target,payload)=>{
+      sent.push({endpoint:target.endpoint,title:payload.title});
+      return 201;
+    },()=>now);
+    assert.deepEqual(sent,[{endpoint:subscription('second-device').endpoint,title:'第二台提醒'}]);
+    env.PUSH_REGISTER_LIMIT=blocked;
+    assert.equal((await api('devices','POST',{subscription:subscription('third-device')})).status,429);
+    env.PUSH_SYNC_LIMIT=blocked;
+    const rateLimited=await sendFor(second,[]);
+    assert.equal(rateLimited.status,429);
+    assert.equal(rateLimited.headers.get('Retry-After'),'60');
   }finally{db.close();}
 });

@@ -9,6 +9,6 @@
     "test": "node --experimental-sqlite --test",
     "push:secrets": "node cloudflare-secrets.js"
   },
-  "dependencies": { "web-push": "3.6.7", "@pushforge/builder": "2.0.5" },
+  "dependencies": { "web-push": "3.6.7" },
   "devDependencies": { "wrangler": "^4.0.0" }
 }
