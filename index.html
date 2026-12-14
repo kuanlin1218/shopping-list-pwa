@@ -218,7 +218,7 @@ function photoPanel(item){
       choose.setAttribute('aria-label',choose.title);
       if(!url)setExpanded(false);
     }catch{
-      if(version===revision)report('無法讀取這個品項的照片。');
+      if(version===revision)report('無法讀取這個項目的照片。');
     }
   }
   async function changePhoto(action,failureMessage){
@@ -462,16 +462,16 @@ function bindSort(list,storeId){
   });
 }
 function section(s){
-  const title=input('商家名稱',{value:s.name,placeholder:'輸入商家名稱'});
+  const title=input('待辦名稱',{value:s.name,placeholder:'輸入待辦名稱'});
   title.oninput=()=>{s.name=title.value;save()};
   const head=el('div',{className:'head'},title);
   if(stores.length>1){
-    const del=iconButton('del','刪除商家');
-    del.onclick=()=>remove(i=>i.store===s.id,s,'已刪除商家和其中的項目');
+    const del=iconButton('del','刪除待辦');
+    del.onclick=()=>remove(i=>i.store===s.id,s,'已刪除待辦和其中的項目');
     head.append(del);
   }
   const mine=items.filter(i=>i.store===s.id).sort((a,b)=>a.done-b.done);
-  const name=input('品項',{className:'new-item-name',placeholder:'新增項目',required:true,autocomplete:'off',enterKeyHint:'done'});
+  const name=input('項目',{className:'new-item-name',placeholder:'新增項目',required:true,autocomplete:'off',enterKeyHint:'done'});
   name.id='add-'+s.id;
   const qty=quantityControl(1,'數量');
   const ring=el('span',{className:'ring'});
@@ -495,7 +495,7 @@ function render(){
   photoViews.clear();
   $('list').replaceChildren(...stores.map(section));
   const todo=items.filter(i=>!i.done).length, done=items.length-todo;
-  $('status').textContent=!items.length?'清單是空的，先加第一樣東西吧。':todo?'還有 '+todo+' 樣要買':'全部買齊了！';
+  $('status').textContent=!items.length?'清單是空的，先加第一個項目吧。':todo?'還有 '+todo+' 樣未完成':'全部完成了！';
   $('clear').hidden=!done;
 }
 function remove(match,store,text){
@@ -524,7 +524,7 @@ $('addStore').onclick=()=>{
   stores.push({id:uid(),name:'',color:nextColor()});save();render();
   $('list').lastChild.querySelector('input').focus();
 };
-$('clear').onclick=()=>remove(i=>i.done,null,'已清除買好的品項');
+$('clear').onclick=()=>remove(i=>i.done,null,'已清除完成的項目');
 document.addEventListener('pointerdown',event=>{
   if(openSwipe&&!openSwipe.row.contains(event.target))openSwipe.close();
 });
