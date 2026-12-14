@@ -71,9 +71,17 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .store form{margin-top:0}
 .done .body>input{text-decoration:line-through}
 .head{display:flex;align-items:center;gap:8px;border-bottom:2px solid var(--accent)}
-.head input{flex:1;font-size:1.2rem;font-weight:700}
+.head>.list-title{flex:1;font-size:1.2rem;font-weight:700}
 .head button{color:var(--muted);font-size:.9rem}
 .head .move-list{min-height:44px;flex:none;color:var(--accent);white-space:nowrap;font-size:.8rem}
+.task-check{display:grid;place-items:center;flex:0 0 36px;min-height:44px}
+.task-completed>.list-title{color:var(--muted);text-decoration:line-through}
+.task-date{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin-left:44px;padding-block:4px}
+.task-date label{display:flex;align-items:center;gap:8px;flex:1 1 172px;min-width:0;color:var(--muted);font-size:.875rem}
+.task-date input{width:min(100%,11rem);min-width:0;min-height:44px;border-bottom:1px solid var(--line);color:var(--ink);font-size:1rem;flex:1 1 auto}
+.task-date input::-webkit-date-and-time-value{text-align:left}
+.task-date button{min-height:44px;font-size:.8rem}
+.legacy-item-mark{flex:0 0 24px;text-align:center;color:var(--muted)}
 button svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0}
 .body .photo-pick{width:44px;height:44px;color:var(--accent)}
@@ -117,7 +125,7 @@ import { getPhoto, savePhoto, deletePhoto, deleteUnusedPhotos, preparePhoto } fr
 
 const $=id=>document.getElementById(id), KEY='shopping-list', SKEY='shopping-stores', MODE_KEY='shopping-list-mode';
 const MODES={
-  tasks:{group:'待辦清單',title:'待辦名稱',clear:'清除完成',add:'新增待辦清單'},
+  tasks:{group:'待辦',title:'待辦名稱',clear:'清除完成',add:'新增待辦'},
   shopping:{group:'商家',title:'商家名稱',clear:'清除已買',add:'新增商家'}
 };
 let items=[], stores=[], backup, timer, openSwipe, closePhotoSources;
@@ -131,6 +139,7 @@ if(!stores.length)stores=[{id:uid(),name:'',kind:'tasks'}];
 // 既有清單沿用目前的待辦分類，品項與照片仍使用原本的識別碼。
 for(const store of stores)store.kind??='tasks';
 for(const i of items)if(!stores.some(s=>s.id===i.store))i.store=stores[0].id;
+for(const store of stores)if(store.kind==='tasks')store.done=taskDone(store);
 
 const COLORS=['#1677e8','#e8871e','#2e9e5b','#a453c9','#d9486e','#12959f'];
 const nextColor=()=>stores.length?(Math.max(...stores.map(s=>s.color??-1))+1):0;
@@ -295,8 +304,9 @@ function photoPanel(item){
 }
 
 function row(it,shopping){
-  const box=input('完成 '+it.name,{type:'checkbox',checked:it.done});
-  box.onchange=()=>{it.done=box.checked;save();render()};
+  const box=shopping?input('完成 '+it.name,{type:'checkbox',checked:it.done}):el('span',{className:'legacy-item-mark',textContent:'•'});
+  if(shopping)box.onchange=()=>{it.done=box.checked;save();render()};
+  else box.setAttribute('aria-hidden','true');
   const text=input('編輯品項',{value:it.name});
   text.oninput=()=>{if(text.value.trim()){it.name=text.value.trim();save()}};
   text.onblur=()=>{text.value=it.name};
@@ -304,7 +314,7 @@ function row(it,shopping){
   const del=iconButton('del','刪除 '+it.name);
   const swipeDelete=iconButton('del','刪除 '+it.name);
   del.classList.add('inline-delete');
-  del.onclick=swipeDelete.onclick=()=>remove(x=>x===it,null,'已刪除「'+it.name+'」');
+  del.onclick=swipeDelete.onclick=()=>remove(x=>x===it,'已刪除「'+it.name+'」');
   const handle=iconButton('grip','拖曳排序 '+it.name+'，也可按上下方向鍵');
   handle.classList.add('drag-handle');
   const actions=el('div',{className:'swipe-actions',hidden:true},swipeDelete);
@@ -481,39 +491,87 @@ function bindSort(list,storeId){
     saveOrder(row);
   });
 }
+function taskDone(store){
+  if(typeof store.done==='boolean')return store.done;
+  const legacyItems=items.filter(item=>item.store===store.id);
+  return legacyItems.length>0&&legacyItems.every(item=>item.done);
+}
+
+function taskDate(store){
+  const date=input('待辦日期',{type:'date',value:store.date??''});
+  const label=el('label',{},el('span',{textContent:'日期'}),date);
+  const clear=el('button',{type:'button',textContent:'清除日期',hidden:!date.value});
+  date.onchange=()=>{
+    store.date=date.value;
+    clear.hidden=!date.value;
+    save();
+    refreshStatus();
+  };
+  clear.onclick=event=>{
+    date.value='';
+    date.onchange();
+    if(event.detail===0)date.focus();
+  };
+  return el('div',{className:'task-date'},label,clear);
+}
+
+function purchaseForm(store){
+  const name=input('項目',{className:'new-item-name',placeholder:'新增項目',required:true,autocomplete:'off',enterKeyHint:'done'});
+  name.id='add-'+store.id;
+  const qty=quantityControl(1,'數量');
+  const ring=el('span',{className:'ring'});
+  const form=el('form',{},ring,name,qty.element,iconButton('add','加入','submit'));
+  form.onsubmit=event=>{
+    event.preventDefault();
+    if(!name.value.trim())return;
+    items.push({id:uid(),store:store.id,name:name.value.trim(),qty:qty.read(),done:false});
+    save();render();$(name.id).focus();
+  };
+  return form;
+}
+
 function section(s){
   const mode=MODES[s.kind],shopping=s.kind==='shopping';
-  const title=input(mode.title,{value:s.name,placeholder:'輸入'+mode.title});
-  title.oninput=()=>{s.name=title.value;save()};
+  const title=input(mode.title,{className:'list-title',value:s.name,placeholder:'輸入'+mode.title});
+  const head=el('div',{className:'head'});
+  if(!shopping){
+    const check=input('完成 '+(s.name||'待辦'),{type:'checkbox',checked:taskDone(s)});
+    head.append(el('label',{className:'task-check'},check));
+    head.classList.toggle('task-completed',check.checked);
+    check.onchange=()=>{
+      s.done=check.checked;
+      head.classList.toggle('task-completed',check.checked);
+      save();
+      refreshStatus();
+    };
+    title.addEventListener('input',()=>check.setAttribute('aria-label','完成 '+(title.value.trim()||'待辦')));
+  }
+  title.oninput=()=>{
+    s.name=title.value;
+    save();
+    if(!shopping)refreshStatus();
+  };
   const destination=shopping?'tasks':'shopping';
   const move=el('button',{type:'button',className:'move-list',textContent:shopping?'移到待辦':'移到購買'});
   move.onclick=()=>{
+    if(destination==='tasks')s.done=taskDone(s);
     s.kind=destination;
     save();
     switchMode(destination);
     $(destination+'-tab').focus();
   };
-  const head=el('div',{className:'head'},title,move);
-  if(stores.length>1){
+  head.append(title,move);
+  if(!shopping||stores.length>1){
     const del=iconButton('del','刪除'+mode.group);
-    del.onclick=()=>remove(i=>i.store===s.id,s,'已刪除'+mode.group+'和其中的項目');
+    del.onclick=()=>remove(()=>false,'已刪除'+mode.group,[s]);
     head.append(del);
   }
   const mine=items.filter(i=>i.store===s.id).sort((a,b)=>a.done-b.done);
-  const name=input('項目',{className:'new-item-name',placeholder:'新增項目',required:true,autocomplete:'off',enterKeyHint:'done'});
-  name.id='add-'+s.id;
-  const qty=shopping?quantityControl(1,'數量'):null;
-  const ring=el('span',{className:'ring'});
-  const form=el('form',{},ring,name,...(qty?[qty.element]:[]),iconButton('add','加入','submit'));
-  form.onsubmit=e=>{
-    e.preventDefault();
-    if(!name.value.trim())return;
-    items.push({id:uid(),store:s.id,name:name.value.trim(),qty:qty?.read()??1,done:false});
-    save();render();$(name.id).focus();
-  };
   const list=el('ul',{},...mine.map(item=>row(item,shopping)));
   bindSort(list,s.id);
-  const box=el('section',{className:'store'},head,list,form);
+  const box=shopping
+    ?el('section',{className:'store'},head,list,purchaseForm(s))
+    :el('section',{className:'store'},head,taskDate(s),list);
   box.style.setProperty('--c',COLORS[s.color%COLORS.length]);
   return box;
 }
@@ -523,6 +581,16 @@ function switchMode(mode){
   try{localStorage.setItem(MODE_KEY,mode)}catch{}
   render();
 }
+function refreshStatus(groups=stores.filter(store=>store.kind===activeMode)){
+  const shopping=activeMode==='shopping';
+  const ids=new Set(groups.map(store=>store.id));
+  const entries=shopping?items.filter(item=>ids.has(item.store))
+    :groups.filter(store=>store.name.trim()||store.date||taskDone(store)||items.some(item=>item.store===store.id));
+  const completed=entries.filter(entry=>shopping?entry.done:taskDone(entry)).length;
+  const pending=entries.length-completed;
+  $('status').textContent=!entries.length?'清單是空的。':pending?`還有 ${pending} 項${shopping?'待買':'未完成'}`:shopping?'全部買齊了！':'全部完成了！';
+  $('clear').hidden=!completed;
+}
 function render(){
   openSwipe=undefined;
   closePhotoSources=undefined;
@@ -530,20 +598,17 @@ function render(){
   for(const view of photoViews.values())view.dispose();
   photoViews.clear();
   const groups=stores.filter(store=>store.kind===activeMode);
-  const ids=new Set(groups.map(store=>store.id));
-  const visibleItems=items.filter(item=>ids.has(item.store));
   $('list').replaceChildren(...groups.map(section));
   for(const mode of Object.keys(MODES))$(mode+'-tab').setAttribute('aria-pressed',String(mode===activeMode));
-  const todo=visibleItems.filter(item=>!item.done).length;
-  $('status').textContent=!visibleItems.length?'清單是空的。':todo?`還有 ${todo} 項${activeMode==='shopping'?'待買':'未完成'}`:activeMode==='shopping'?'全部買齊了！':'全部完成了！';
   $('addStore').textContent=MODES[activeMode].add;
   $('clear').textContent=MODES[activeMode].clear;
-  $('clear').hidden=visibleItems.length===todo;
+  refreshStatus(groups);
 }
-function remove(match,store,text){
+function remove(match,text,removedStores=[]){
   backup={items:[...items],stores:[...stores]};
-  items=items.filter(i=>!match(i));
-  if(store)stores=stores.filter(s=>s!==store);
+  const removedIds=new Set(removedStores.map(store=>store.id));
+  items=items.filter(item=>!removedIds.has(item.store)&&!match(item));
+  stores=stores.filter(store=>!removedIds.has(store.id));
   save();render();
   prunePhotos();
   $('msg').textContent=text;$('toast').hidden=false;
@@ -563,13 +628,20 @@ $('undo').onclick=()=>{
   save();render();$('toast').hidden=true;
 };
 $('addStore').onclick=()=>{
-  stores.push({id:uid(),name:'',color:nextColor(),kind:activeMode});save();render();
-  $('list').lastChild.querySelector('input').focus();
+  const store={id:uid(),name:'',color:nextColor(),kind:activeMode};
+  if(activeMode==='tasks')store.done=false;
+  stores.push(store);save();render();
+  $('list').lastChild.querySelector('.list-title').focus();
 };
 for(const mode of Object.keys(MODES))$(mode+'-tab').onclick=()=>switchMode(mode);
 $('clear').onclick=()=>{
-  const ids=new Set(stores.filter(store=>store.kind===activeMode).map(store=>store.id));
-  remove(item=>item.done&&ids.has(item.store),null,activeMode==='shopping'?'已清除買好的品項':'已清除完成的項目');
+  const groups=stores.filter(store=>store.kind===activeMode);
+  if(activeMode==='tasks'){
+    remove(()=>false,'已清除完成的待辦',groups.filter(taskDone));
+  }else{
+    const ids=new Set(groups.map(store=>store.id));
+    remove(item=>item.done&&ids.has(item.store),'已清除買好的品項');
+  }
 };
 document.addEventListener('pointerdown',event=>{
   if(openSwipe&&!openSwipe.row.contains(event.target))openSwipe.close();
