@@ -23,13 +23,23 @@ button{cursor:pointer;color:var(--accent)}
 h2{font-size:1.05rem;margin:22px 0 0}
 ul{list-style:none;margin:0;padding:0}
 .item-row{position:relative;overflow:hidden}
-.item-content{position:relative;display:flex;align-items:center;gap:12px;background:var(--store-surface);touch-action:pan-y;transform:translateX(var(--swipe-offset,0px));transition:transform .18s ease}
+.item-content{position:relative;background:var(--store-surface);touch-action:pan-y;transform:translateX(var(--swipe-offset,0px));transition:transform .18s ease}
+.item-main{display:flex;align-items:center;gap:12px}
 .item-row.swiping .item-content{transition:none;user-select:none}
 .item-row.reordering .item-content{background:color-mix(in srgb,var(--accent) 18%,var(--store-surface))}
 .swipe-actions{position:absolute;inset:0 0 0 auto;display:grid;place-items:center;width:72px;background:#b4232d}
 .swipe-actions .icon{width:44px;height:44px;color:#fff}
 .body{flex:1;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-width:0}
 .body>input{flex:1}
+.item-photo{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin-left:36px;padding-bottom:4px}
+.item-photo button{min-height:44px;font-size:.875rem}
+.photo-sources{display:flex;flex-wrap:wrap;gap:0 16px;margin-left:36px}
+.photo-sources button{min-height:44px;font-size:.875rem;font-weight:600}
+.photo-preview{padding:4px 0}
+.photo-preview img{display:block;width:64px;height:64px;object-fit:cover;border-radius:8px}
+.photo-preview[aria-expanded=true]{flex-basis:100%}
+.photo-preview[aria-expanded=true] img{width:auto;max-width:100%;height:auto;max-height:60vh;object-fit:contain}
+.photo-error{flex-basis:100%;color:var(--ink);font-size:.875rem}
 input[type=checkbox],.ring{appearance:none;width:24px;height:24px;flex:none;margin:0;padding:0;border:2px solid var(--muted);border-radius:50%}
 input[type=checkbox]:checked{border-color:var(--accent);background:radial-gradient(circle,var(--accent) 0 7px,transparent 8px)}
 .done .body>input{color:var(--muted)}
@@ -58,21 +68,23 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .head button{color:var(--muted);font-size:.9rem}
 button svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0}
+.body .photo-pick{width:44px;height:44px;color:var(--accent)}
 .body .drag-handle{width:44px;height:44px;cursor:grab;touch-action:none;user-select:none}
 .reordering .drag-handle{cursor:grabbing}
 @media(pointer:coarse){.body>.inline-delete:not(:focus-visible){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);pointer-events:none}}
 @media(prefers-reduced-motion:reduce){.item-content{transition:none}}
 @media(max-width:420px){
-  .body{display:grid;grid-template-columns:minmax(0,1fr) 44px 40px;gap:0 4px}
+  .body{display:grid;grid-template-columns:minmax(0,1fr) 44px 44px 40px;gap:0 4px}
   .body>input{grid-column:1;grid-row:1}
-  .body>.drag-handle{grid-column:2;grid-row:1}
-  .body>.inline-delete{grid-column:3;grid-row:1}
+  .body>.photo-pick{grid-column:2;grid-row:1}
+  .body>.drag-handle{grid-column:3;grid-row:1}
+  .body>.inline-delete{grid-column:4;grid-row:1}
   .body>.quantity{grid-column:1/-1;grid-row:2;justify-self:start}
   .store form{display:grid;grid-template-columns:24px minmax(0,1fr) 40px;gap:0 12px}
   .store form>.quantity{grid-column:2/-1;grid-row:2;justify-self:start}
   .store form>.icon{grid-column:3;grid-row:1}
 }
-@media(max-width:420px) and (pointer:coarse){.body{grid-template-columns:minmax(0,1fr) 44px}}
+@media(max-width:420px) and (pointer:coarse){.body{grid-template-columns:minmax(0,1fr) 44px 44px}}
 </style>
 </head>
 <body>
@@ -87,9 +99,12 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
 </div>
 </main>
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">復原</button></div>
-<script>
+<script type="module">
+import { getPhoto, savePhoto, deletePhoto, deleteUnusedPhotos, preparePhoto } from './photos.js';
+
 const $=id=>document.getElementById(id), KEY='shopping-list', SKEY='shopping-stores';
-let items=[], stores=[], backup, timer, openSwipe;
+let items=[], stores=[], backup, timer, openSwipe, closePhotoSources;
+const photoViews=new Map(),photoJobs=new Set();
 const load=k=>{try{const v=JSON.parse(localStorage.getItem(k));if(Array.isArray(v))return v}catch{}return []};
 items=load(KEY);stores=load(SKEY);
 const uid=()=>Date.now()+Math.random();
@@ -108,7 +123,7 @@ function el(tag,props={},...kids){
   const n=Object.assign(document.createElement(tag),props);
   n.append(...kids);return n;
 }
-const ICONS={add:'M12 5v14M5 12h14',del:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',grip:'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1'};
+const ICONS={add:'M12 5v14M5 12h14',del:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',grip:'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',camera:'M3 8h4l2-3h6l2 3h4v12H3z M15 13.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0'};
 function iconButton(icon,label,type='button'){
   const b=el('button',{type,className:'icon',title:label});
   b.setAttribute('aria-label',label);
@@ -140,6 +155,125 @@ function quantityControl(initial,label,onChange){
   increase.onclick=()=>commit(read()+1);
   return {element:el('div',{className:'quantity'},decrease,field,increase),read};
 }
+
+function prunePhotos(){
+  // 復原期限內保留照片。儲存清單失敗時，也保留仍在本機清單紀錄中的照片。
+  deleteUnusedPhotos(()=>new Set([...items,...(backup?.items??[]),...load(KEY)].map(item=>String(item.id))))
+    .catch(error=>console.warn('無法清理品項照片',error));
+}
+
+function photoPanel(item){
+  const key=String(item.id);
+  const picker=input('選取品項照片',{type:'file',accept:'image/*',hidden:true});
+  const camera=input('拍攝品項照片',{type:'file',accept:'image/*',hidden:true});
+  camera.setAttribute('capture','environment');
+  const picture=el('img',{alt:'品項照片'});
+  const preview=el('button',{type:'button',className:'photo-preview',hidden:true},picture);
+  const choose=iconButton('camera','加照片');
+  choose.classList.add('photo-pick');
+  choose.setAttribute('aria-expanded','false');
+  const chooseExisting=el('button',{type:'button',textContent:'選擇照片'});
+  const takePhoto=el('button',{type:'button',textContent:'開相機拍照'});
+  const sourceMenu=el('div',{className:'photo-sources',hidden:true},chooseExisting,takePhoto);
+  sourceMenu.setAttribute('role','group');
+  sourceMenu.setAttribute('aria-label','照片來源');
+  const remove=iconButton('del','移除照片');
+  const error=el('p',{className:'photo-error',hidden:true});
+  error.setAttribute('role','alert');
+  const panel=el('div',{className:'item-photo',hidden:true},preview,remove,error);
+  remove.hidden=true;
+  let url,revision=0;
+
+  function setExpanded(expanded){
+    preview.setAttribute('aria-expanded',String(expanded));
+    preview.setAttribute('aria-label',expanded?'縮小品項照片':'放大品項照片');
+  }
+  setExpanded(false);
+  preview.onclick=()=>setExpanded(preview.getAttribute('aria-expanded')!=='true');
+
+  function setBusy(){
+    choose.disabled=remove.disabled=photoJobs.has(key);
+  }
+  function report(message){
+    error.textContent=message;
+    error.hidden=!message;
+    panel.hidden=preview.hidden&&error.hidden;
+  }
+  function dispose(){
+    revision++;
+    if(url)URL.revokeObjectURL(url);
+    url=undefined;
+  }
+  async function refresh(){
+    const version=++revision;
+    try{
+      const blob=await getPhoto(key);
+      if(version!==revision)return;
+      if(url)URL.revokeObjectURL(url);
+      url=blob?URL.createObjectURL(blob):undefined;
+      if(url)picture.src=url;else picture.removeAttribute('src');
+      preview.hidden=remove.hidden=!url;
+      panel.hidden=preview.hidden&&error.hidden;
+      choose.title=url?'更換照片':'加照片';
+      choose.setAttribute('aria-label',choose.title);
+      if(!url)setExpanded(false);
+    }catch{
+      if(version===revision)report('無法讀取這個品項的照片。');
+    }
+  }
+  async function changePhoto(action,failureMessage){
+    if(photoJobs.has(key))return;
+    photoJobs.add(key);
+    setBusy();
+    report('');
+    try{await action();}
+    catch{photoViews.get(key)?.report(failureMessage);}
+    finally{
+      photoJobs.delete(key);
+      const view=photoViews.get(key);
+      view?.setBusy();
+      if(view)await view.refresh();
+    }
+  }
+
+  function closeSources(){
+    sourceMenu.hidden=true;
+    choose.setAttribute('aria-expanded','false');
+    if(closePhotoSources===closeSources)closePhotoSources=undefined;
+  }
+  choose.onclick=()=>{
+    if(!sourceMenu.hidden){closeSources();return;}
+    closePhotoSources?.();
+    closePhotoSources=closeSources;
+    sourceMenu.hidden=false;
+    choose.setAttribute('aria-expanded','true');
+    chooseExisting.focus();
+  };
+  sourceMenu.onkeydown=event=>{
+    if(event.key!=='Escape')return;
+    closeSources();
+    choose.focus();
+  };
+  chooseExisting.onclick=()=>{closeSources();picker.click();};
+  takePhoto.onclick=()=>{closeSources();camera.click();};
+  function usePhoto(source){
+    const file=source.files[0];
+    source.value='';
+    if(!file)return;
+    return changePhoto(async()=>{
+      const blob=await preparePhoto(file);
+      if(items.some(entry=>entry.id===item.id))await savePhoto(key,blob);
+    },'無法儲存照片。請試用其他照片，或確認裝置的儲存空間。');
+  }
+  for(const source of [picker,camera])source.onchange=()=>usePhoto(source);
+  remove.onclick=()=>changePhoto(()=>deletePhoto(key),'無法移除照片，請再試一次。');
+
+  photoViews.set(key,{dispose,refresh,setBusy,report});
+  setBusy();
+  refresh();
+  return {inputs:[picker,camera],choose,sourceMenu,panel};
+}
+
 function row(it){
   const box=input('完成 '+it.name,{type:'checkbox',checked:it.done});
   box.onchange=()=>{it.done=box.checked;save();render()};
@@ -154,7 +288,9 @@ function row(it){
   const handle=iconButton('grip','拖曳排序 '+it.name+'，也可按上下方向鍵');
   handle.classList.add('drag-handle');
   const actions=el('div',{className:'swipe-actions',hidden:true},swipeDelete);
-  const content=el('div',{className:'item-content'},box,el('div',{className:'body'},text,qty.element,handle,del));
+  const photo=photoPanel(it);
+  const main=el('div',{className:'item-main'},box,el('div',{className:'body'},text,photo.choose,qty.element,handle,del));
+  const content=el('div',{className:'item-content'},main,photo.sourceMenu,photo.panel,...photo.inputs);
   const itemRow=el('li',{className:'item-row'+(it.done?' done':'')},actions,content);
   itemRow.dataset.itemId=String(it.id);
   itemRow.dataset.done=String(Boolean(it.done));
@@ -354,6 +490,9 @@ function section(s){
 }
 function render(){
   openSwipe=undefined;
+  closePhotoSources=undefined;
+  for(const view of photoViews.values())view.dispose();
+  photoViews.clear();
   $('list').replaceChildren(...stores.map(section));
   const todo=items.filter(i=>!i.done).length, done=items.length-todo;
   $('status').textContent=!items.length?'清單是空的，先加第一樣東西吧。':todo?'還有 '+todo+' 樣要買':'全部買齊了！';
@@ -364,13 +503,21 @@ function remove(match,store,text){
   items=items.filter(i=>!match(i));
   if(store)stores=stores.filter(s=>s!==store);
   save();render();
+  prunePhotos();
   $('msg').textContent=text;$('toast').hidden=false;
-  clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000);
+  clearTimeout(timer);timer=setTimeout(()=>{
+    backup=undefined;
+    $('toast').hidden=true;
+    prunePhotos();
+  },5000);
 }
 $('undo').onclick=()=>{
+  if(!backup)return;
   backup.stores.forEach((s,n)=>{if(!stores.includes(s))stores.splice(n,0,s)});
   const have=new Set(items.map(i=>i.id));
   backup.items.forEach((item,index)=>{if(!have.has(item.id))items.splice(index,0,item)});
+  clearTimeout(timer);
+  backup=undefined;
   save();render();$('toast').hidden=true;
 };
 $('addStore').onclick=()=>{
@@ -390,7 +537,7 @@ let prompt_;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;$('install').hidden=false});
 $('install').onclick=()=>{prompt_.prompt();$('install').hidden=true};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
-save();render();
+save();render();prunePhotos();
 </script>
 </body>
 </html>
