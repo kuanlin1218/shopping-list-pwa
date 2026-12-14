@@ -9,5 +9,5 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "PUSH_DB"
 database_name = "shopping-reminders"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "0c4c53f3-a42e-4424-ab0a-b07659a9b26a"
 migrations_dir = "migrations"

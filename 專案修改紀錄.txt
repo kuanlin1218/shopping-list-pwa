@@ -246,6 +246,14 @@
 外部操作：尚未上傳、部署、建立遠端 D1 或發送真實通知。
 
 2026-12-14
+變更：依使用者的終端機部署結果，將 Cloudflare Worker 網域填入網頁通知設定，並排除 Wrangler 本機快取。離線快取更新為 shopping-v34。
+檔案：index.html、sw.js、.gitignore、專案修改紀錄.txt。
+驗證：確認終端機顯示 Worker、每分鐘排程及四項秘密設定已部署，npm test 四項通過。實際通知 API 尚未取得回應，Chrome 顯示 HTTPS 交握錯誤，命令列無法解析該網域。
+手機瀏覽器：待 Worker HTTPS 可用及 GitHub Pages 更新後確認。
+主畫面 PWA：待實機確認 iPhone 通知。
+外部操作：使用者已部署 Cloudflare，這次僅修改本機前端，尚未上傳 GitHub 或發送真實通知。
+
+2026-12-14
 變更：恢復兩個頁籤卡片底部的「移到購買／移到待辦」按鈕與雙向移動操作。離線快取更新為 shopping-v28。
 檔案：index.html、sw.js、README.md、專案修改紀錄.txt。
 驗證：Node 模擬確認兩個方向的移動、品項保留與重開後狀態，sw.js 語法檢查通過。
