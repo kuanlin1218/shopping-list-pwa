@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>購物清單</title>
+<title>待辦事項</title>
 <meta name="theme-color" content="#0a6cdc">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -88,13 +88,13 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
 </style>
 </head>
 <body>
-<header><div class="wrap"><h1>購物清單</h1><p id="status" aria-live="polite"></p></div></header>
+<header><div class="wrap"><h1>待辦事項</h1><p id="status" aria-live="polite"></p></div></header>
 <main class="wrap">
 <div id="list"></div>
 <div id="gesture-status" role="status" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
 <div class="tools">
-  <button id="addStore">新增商家</button>
-  <button id="clear" hidden>清除已買</button>
+  <button id="addStore">新增</button>
+  <button id="clear" hidden>清除完成</button>
   <button id="install" hidden>安裝到裝置</button>
 </div>
 </main>
