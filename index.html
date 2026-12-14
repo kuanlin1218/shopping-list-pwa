@@ -513,21 +513,28 @@ function bindSort(list,saveOrder){
     if(!row||drag)return;
     if(!sibling(row,-1)&&!sibling(row,1))return;
     drag={row,id,source,x,y,startY:y,after:row.nextElementSibling,active:false,moved:false};
-    holdTimer=setTimeout(()=>{
-      if(!row.isConnected){finish(false);return;}
-      openSwipe?.close();
-      animations.get(row)?.cancel();
-      drag.grabY=drag.y-list.getBoundingClientRect().top-row.offsetTop;
-      if(source==='pointer')list.setPointerCapture(id);
-      drag.active=true;
-      row.classList.add('reordering');
-      scrollAtEdge();
-    },420);
+    if(source!=='mouse')holdTimer=setTimeout(lift,420);
+  }
+  function lift(){
+    const {row,id,source}=drag;
+    if(!row.isConnected){finish(false);return false;}
+    openSwipe?.close();
+    animations.get(row)?.cancel();
+    drag.grabY=drag.y-list.getBoundingClientRect().top-row.offsetTop;
+    if(source!=='touch')list.setPointerCapture(id);
+    drag.active=true;
+    row.classList.add('reordering');
+    scrollAtEdge();
+    return true;
   }
   function move(x,y){
     if(!drag.active){
-      if(Math.hypot(x-drag.x,y-drag.startY)>8)finish(false);
-      return false;
+      if(drag.source==='mouse'){
+        if(Math.abs(y-drag.startY)<5||!lift())return false;
+      }else{
+        if(Math.hypot(x-drag.x,y-drag.startY)>8)finish(false);
+        return false;
+      }
     }
     drag.y=y;
     drag.moved ||= Math.abs(y-drag.startY)>3;
@@ -558,10 +565,10 @@ function bindSort(list,saveOrder){
   }
   list.addEventListener('pointerdown',event=>{
     if(event.pointerType!=='touch'&&event.isPrimary&&event.button===0){
-      start(event.target,event.pointerId,event.clientX,event.clientY,'pointer');
+      start(event.target,event.pointerId,event.clientX,event.clientY,event.pointerType==='mouse'?'mouse':'pointer');
     }
   });
-  const matchesPointer=event=>drag?.source==='pointer'&&drag.id===event.pointerId;
+  const matchesPointer=event=>drag&&drag.source!=='touch'&&drag.id===event.pointerId;
   list.addEventListener('pointermove',event=>{
     if(matchesPointer(event)&&move(event.clientX,event.clientY))event.preventDefault();
   });
