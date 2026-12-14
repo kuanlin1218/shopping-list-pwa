@@ -75,6 +75,7 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .head button{color:var(--muted);font-size:.9rem}
 .head .move-list{min-height:44px;flex:none;color:var(--accent);white-space:nowrap;font-size:.8rem}
 .task-check{display:grid;place-items:center;flex:0 0 36px;min-height:44px}
+.task-check input:disabled{opacity:.45}
 .task-completed>.list-title{color:var(--muted);text-decoration:line-through}
 .task-date{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:4px 10px;margin-left:44px;padding-block:4px}
 .task-date label{display:grid;grid-template-columns:2.5em minmax(0,1fr);align-items:center;gap:8px;min-width:0;color:var(--muted);font-size:.875rem}
@@ -83,6 +84,7 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .task-date button{grid-column:2;min-height:44px;white-space:nowrap;font-size:.8rem}
 .task-repeat{grid-column:3}
 .task-repeat select:disabled{color:var(--muted)}
+.task-date .task-not-due{grid-column:1/-1;color:var(--muted);font-size:.8rem}
 @media(max-width:500px){
   .task-date{grid-template-columns:minmax(0,1fr) auto;margin-left:0}
   .task-repeat{grid-column:1/-1;grid-row:2}
@@ -142,6 +144,8 @@ const MODES={
 };
 let items=[], stores=[], backup, timer, openSwipe, closePhotoSources;
 let activeMode='tasks';
+let taskAvailabilityTimer;
+const taskAvailabilityViews=[];
 const photoViews=new Map(),photoJobs=new Set();
 const load=k=>{try{const v=JSON.parse(localStorage.getItem(k));if(Array.isArray(v))return v}catch{}return []};
 items=load(KEY);stores=load(SKEY);
@@ -526,7 +530,23 @@ function nextRepeatDate(value,frequency,repeatDay){
   return `${yearText}-${monthText}-${dayText}`;
 }
 
-function taskDate(store){
+function repeatDatePending(store){
+  if(!store.repeat||!store.date)return false;
+  const today=new Date();
+  const localDate=today.getFullYear()*10000+(today.getMonth()+1)*100+today.getDate();
+  return Number(store.date.replaceAll('-',''))>localDate;
+}
+
+function refreshTaskAvailability(){
+  for(const update of taskAvailabilityViews)update();
+  clearTimeout(taskAvailabilityTimer);
+  const now=new Date();
+  const midnight=new Date(now);
+  midnight.setHours(24,0,0,0);
+  taskAvailabilityTimer=setTimeout(refreshTaskAvailability,midnight-now);
+}
+
+function taskDate(store,onScheduleChange){
   const date=input('待辦日期',{type:'date',value:store.date??''});
   const label=el('label',{},el('span',{textContent:'日期'}),date);
   const clear=el('button',{type:'button',textContent:'清除日期',hidden:!date.value});
@@ -534,6 +554,7 @@ function taskDate(store){
     ['', '不重複'],['daily','每日'],['monthly','每月'],['yearly','每年']
   ].map(([value,textContent])=>el('option',{value,textContent})));
   const repeatLabel=el('label',{className:'task-repeat'},el('span',{textContent:'重複'}),repeat);
+  const notice=el('span',{className:'task-not-due',textContent:'日期未到，暫不能勾選',hidden:true});
   function update(){
     date.value=store.date??'';
     clear.hidden=!date.value;
@@ -546,12 +567,14 @@ function taskDate(store){
     if(!store.date)store.repeat='';
     store.repeatDay=store.repeat?Number(date.value.split('-')[2]):undefined;
     update();
+    onScheduleChange();
     save();
     refreshStatus();
   };
   repeat.onchange=()=>{
     store.repeat=repeat.value;
     store.repeatDay=store.repeat?Number(date.value.split('-')[2]):undefined;
+    onScheduleChange();
     save();
   };
   clear.onclick=event=>{
@@ -559,7 +582,7 @@ function taskDate(store){
     date.onchange();
     if(event.detail===0)date.focus();
   };
-  return {element:el('div',{className:'task-date'},label,clear,repeatLabel),update};
+  return {element:el('div',{className:'task-date'},label,clear,repeatLabel,notice),update,notice};
 }
 
 function purchaseForm(store){
@@ -581,20 +604,35 @@ function section(s){
   const mode=MODES[s.kind],shopping=s.kind==='shopping';
   const title=input(mode.title,{className:'list-title',value:s.name,placeholder:'輸入'+mode.title});
   const head=el('div',{className:'head'});
-  const schedule=shopping?null:taskDate(s);
+  let schedule;
   if(!shopping){
     const check=input('完成 '+(s.name||'待辦'),{type:'checkbox',checked:taskDone(s)});
+    function updateCompletion(){
+      check.disabled=!taskDone(s)&&repeatDatePending(s);
+      schedule.notice.hidden=!check.disabled;
+    }
+    schedule=taskDate(s,updateCompletion);
+    taskAvailabilityViews.push(updateCompletion);
+    updateCompletion();
     head.append(el('label',{className:'task-check'},check));
     head.classList.toggle('task-completed',check.checked);
     check.onchange=()=>{
+      if(check.checked&&repeatDatePending(s)){
+        check.checked=taskDone(s);
+        updateCompletion();
+        return;
+      }
       const next=check.checked?nextRepeatDate(s.date,s.repeat,s.repeatDay):'';
       if(next){
         s.date=next;
+        s.color=(s.color+1)%COLORS.length;
+        updateColor();
         check.checked=false;
         schedule.update();
         $('gesture-status').textContent=(s.name||'待辦')+'的下次日期為 '+next;
       }
       s.done=check.checked;
+      updateCompletion();
       head.classList.toggle('task-completed',check.checked);
       save();
       refreshStatus();
@@ -627,7 +665,10 @@ function section(s){
   const box=shopping
     ?el('section',{className:'store'},head,list,purchaseForm(s))
     :el('section',{className:'store'},head,schedule.element,list);
-  box.style.setProperty('--c',COLORS[s.color%COLORS.length]);
+  function updateColor(){
+    box.style.setProperty('--c',COLORS[s.color%COLORS.length]);
+  }
+  updateColor();
   return box;
 }
 function switchMode(mode){
@@ -649,6 +690,7 @@ function refreshStatus(groups=stores.filter(store=>store.kind===activeMode)){
 function render(){
   openSwipe=undefined;
   closePhotoSources=undefined;
+  taskAvailabilityViews.length=0;
   document.body.dataset.mode=activeMode;
   for(const view of photoViews.values())view.dispose();
   photoViews.clear();
@@ -711,6 +753,11 @@ addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;$('insta
 $('install').onclick=()=>{prompt_.prompt();$('install').hidden=true};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 save();render();prunePhotos();
+refreshTaskAvailability();
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)refreshTaskAvailability();
+});
+addEventListener('focus',refreshTaskAvailability);
 </script>
 </body>
 </html>
