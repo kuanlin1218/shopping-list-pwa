@@ -1,6 +1,6 @@
 {
-  "name": "購物清單",
-  "short_name": "購物清單",
+  "name": "待辦事項",
+  "short_name": "待辦事項",
   "lang": "zh-Hant",
   "start_url": "./",
   "scope": "./",
