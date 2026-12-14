@@ -164,6 +164,7 @@ function row(it){
 
 function bindSwipe(itemRow,content,actions){
   const width=72;
+  const revealDistance=28;
   let opened=false, gesture, suppressClick=false;
   function show(open){
     if(open)openSwipe?.close();
@@ -173,37 +174,71 @@ function bindSwipe(itemRow,content,actions){
     if(open)openSwipe={row:itemRow,close:()=>show(false)};
     else if(openSwipe?.row===itemRow)openSwipe=undefined;
   }
-  content.addEventListener('pointerdown',event=>{
-    suppressClick=false;
-    if(!event.isPrimary||event.button!==0||event.pointerType==='mouse'
-      ||event.target.closest('button,.quantity,input[type=checkbox]'))return;
-    if(event.target===document.activeElement&&event.target.matches('input'))return;
-    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,swiping:false,offset:opened?-width:0};
-  });
-  content.addEventListener('pointermove',event=>{
-    if(gesture?.id!==event.pointerId)return;
-    const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+  function start(target,id,x,y,source){
+    if(gesture||target.closest('button,.quantity'))return;
+    gesture={id,x,y,source,swiping:false,offset:opened?-width:0};
+  }
+  function move(x,y){
+    const dx=x-gesture.x,dy=y-gesture.y;
     if(!gesture.swiping){
-      if(Math.abs(dy)>10&&Math.abs(dy)>=Math.abs(dx)){gesture=undefined;return;}
-      if(Math.abs(dx)<10||Math.abs(dx)<Math.abs(dy)*1.2||(!opened&&dx>0))return;
+      if(Math.abs(dy)>=10&&Math.abs(dy)>Math.abs(dx)){gesture=undefined;return false;}
+      if(Math.abs(dx)<10||Math.abs(dx)<Math.abs(dy)*1.1||(!opened&&dx>0))return false;
       gesture.swiping=true;
-      content.setPointerCapture(event.pointerId);
+      const active=document.activeElement;
+      if(content.contains(active)&&active.matches('input:not([type=checkbox])'))active.blur();
       itemRow.classList.add('swiping');
       actions.hidden=false;
     }
     gesture.offset=Math.max(-width,Math.min(0,(opened?-width:0)+dx));
     content.style.setProperty('--swipe-offset',`${gesture.offset}px`);
-  });
-  function finish(event){
-    if(gesture?.id!==event.pointerId)return;
+    return true;
+  }
+  function finish(cancelled){
     const {swiping,offset}=gesture;
     gesture=undefined;
     if(!swiping)return;
     itemRow.classList.remove('swiping');
     suppressClick=true;
-    show(event.type==='pointerup'?offset<=-width/2:opened);
+    const shouldOpen=opened?offset<-(width-revealDistance):offset<=-revealDistance;
+    show(cancelled?opened:shouldOpen);
   }
-  for(const type of ['pointerup','pointercancel','lostpointercapture'])content.addEventListener(type,finish);
+
+  // 手機的橫向手勢由觸控事件處理。確認要左滑或右滑後才阻止瀏覽器的預設動作。
+  content.addEventListener('touchstart',event=>{
+    suppressClick=false;
+    if(event.touches.length!==1){if(gesture?.source==='touch')finish(true);return;}
+    const finger=event.changedTouches[0];
+    start(event.target,finger.identifier,finger.clientX,finger.clientY,'touch');
+  },{passive:true});
+  function trackedTouch(event){
+    if(gesture?.source==='touch')return Array.from(event.changedTouches).find(finger=>finger.identifier===gesture.id);
+  }
+  content.addEventListener('touchmove',event=>{
+    const finger=trackedTouch(event);
+    if(finger&&move(finger.clientX,finger.clientY)&&event.cancelable)event.preventDefault();
+  },{passive:false});
+  content.addEventListener('touchend',event=>{
+    const finger=trackedTouch(event);
+    if(!finger)return;
+    if(move(finger.clientX,finger.clientY)&&event.cancelable)event.preventDefault();
+    if(gesture)finish(false);
+  });
+  content.addEventListener('touchcancel',event=>{if(trackedTouch(event))finish(true);});
+
+  content.addEventListener('pointerdown',event=>{
+    suppressClick=false;
+    if(event.pointerType==='pen'&&event.isPrimary&&event.button===0){
+      start(event.target,event.pointerId,event.clientX,event.clientY,'pen');
+    }
+  });
+  content.addEventListener('pointermove',event=>{
+    if(gesture?.source!=='pen'||gesture.id!==event.pointerId)return;
+    const started=gesture.swiping;
+    if(move(event.clientX,event.clientY)&&!started)content.setPointerCapture(event.pointerId);
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])content.addEventListener(type,event=>{
+    if(gesture?.source==='pen'&&gesture.id===event.pointerId)finish(type!=='pointerup');
+  });
   content.addEventListener('click',event=>{
     if(!suppressClick||event.detail===0)return;
     suppressClick=false;
