@@ -1,0 +1,13 @@
+name = "shopping-reminders"
+main = "worker.js"
+compatibility_date = "2025-10-01"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "PUSH_DB"
+database_name = "shopping-reminders"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
