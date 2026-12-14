@@ -76,11 +76,17 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .head .move-list{min-height:44px;flex:none;color:var(--accent);white-space:nowrap;font-size:.8rem}
 .task-check{display:grid;place-items:center;flex:0 0 36px;min-height:44px}
 .task-completed>.list-title{color:var(--muted);text-decoration:line-through}
-.task-date{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin-left:44px;padding-block:4px}
-.task-date label{display:flex;align-items:center;gap:8px;flex:1 1 172px;min-width:0;color:var(--muted);font-size:.875rem}
-.task-date input{width:min(100%,11rem);min-width:0;min-height:44px;border-bottom:1px solid var(--line);color:var(--ink);font-size:1rem;flex:1 1 auto}
+.task-date{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:4px 10px;margin-left:44px;padding-block:4px}
+.task-date label{display:grid;grid-template-columns:2.5em minmax(0,1fr);align-items:center;gap:8px;min-width:0;color:var(--muted);font-size:.875rem}
+.task-date input,.task-repeat select{width:100%;min-height:44px;border-bottom:1px solid var(--line);color:var(--ink);font-size:1rem}
 .task-date input::-webkit-date-and-time-value{text-align:left}
-.task-date button{min-height:44px;font-size:.8rem}
+.task-date button{grid-column:2;min-height:44px;white-space:nowrap;font-size:.8rem}
+.task-repeat{grid-column:3}
+.task-repeat select:disabled{color:var(--muted)}
+@media(max-width:500px){
+  .task-date{grid-template-columns:minmax(0,1fr) auto;margin-left:0}
+  .task-repeat{grid-column:1/-1;grid-row:2}
+}
 .legacy-item-mark{flex:0 0 24px;text-align:center;color:var(--muted)}
 button svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0}
@@ -498,22 +504,62 @@ function taskDone(store){
   return legacyItems.length>0&&legacyItems.every(item=>item.done);
 }
 
+function nextRepeatDate(value,frequency,repeatDay){
+  if(!value||!['daily','monthly','yearly'].includes(frequency))return '';
+  const [year,month,day]=value.split('-').map(Number);
+  const next=new Date(0);
+  next.setUTCFullYear(year,month-1,frequency==='daily'?day:1);
+  if(frequency==='daily'){
+    next.setUTCDate(next.getUTCDate()+1);
+  }else{
+    if(frequency==='monthly')next.setUTCMonth(next.getUTCMonth()+1);
+    else next.setUTCFullYear(next.getUTCFullYear()+1);
+    const endOfMonth=new Date(next);
+    endOfMonth.setUTCMonth(next.getUTCMonth()+1,0);
+    // 短月先用月底，下一期仍以原設定的日為準。
+    next.setUTCDate(Math.min(repeatDay||day,endOfMonth.getUTCDate()));
+  }
+  if(!Number.isFinite(next.getTime()))return '';
+  const yearText=String(next.getUTCFullYear()).padStart(4,'0');
+  const monthText=String(next.getUTCMonth()+1).padStart(2,'0');
+  const dayText=String(next.getUTCDate()).padStart(2,'0');
+  return `${yearText}-${monthText}-${dayText}`;
+}
+
 function taskDate(store){
   const date=input('待辦日期',{type:'date',value:store.date??''});
   const label=el('label',{},el('span',{textContent:'日期'}),date);
   const clear=el('button',{type:'button',textContent:'清除日期',hidden:!date.value});
+  const repeat=el('select',{},...[
+    ['', '不重複'],['daily','每日'],['monthly','每月'],['yearly','每年']
+  ].map(([value,textContent])=>el('option',{value,textContent})));
+  const repeatLabel=el('label',{className:'task-repeat'},el('span',{textContent:'重複'}),repeat);
+  function update(){
+    date.value=store.date??'';
+    clear.hidden=!date.value;
+    repeat.disabled=!date.value;
+    repeat.value=date.value?store.repeat??'':'';
+  }
+  update();
   date.onchange=()=>{
     store.date=date.value;
-    clear.hidden=!date.value;
+    if(!store.date)store.repeat='';
+    store.repeatDay=store.repeat?Number(date.value.split('-')[2]):undefined;
+    update();
     save();
     refreshStatus();
+  };
+  repeat.onchange=()=>{
+    store.repeat=repeat.value;
+    store.repeatDay=store.repeat?Number(date.value.split('-')[2]):undefined;
+    save();
   };
   clear.onclick=event=>{
     date.value='';
     date.onchange();
     if(event.detail===0)date.focus();
   };
-  return el('div',{className:'task-date'},label,clear);
+  return {element:el('div',{className:'task-date'},label,clear,repeatLabel),update};
 }
 
 function purchaseForm(store){
@@ -535,11 +581,19 @@ function section(s){
   const mode=MODES[s.kind],shopping=s.kind==='shopping';
   const title=input(mode.title,{className:'list-title',value:s.name,placeholder:'輸入'+mode.title});
   const head=el('div',{className:'head'});
+  const schedule=shopping?null:taskDate(s);
   if(!shopping){
     const check=input('完成 '+(s.name||'待辦'),{type:'checkbox',checked:taskDone(s)});
     head.append(el('label',{className:'task-check'},check));
     head.classList.toggle('task-completed',check.checked);
     check.onchange=()=>{
+      const next=check.checked?nextRepeatDate(s.date,s.repeat,s.repeatDay):'';
+      if(next){
+        s.date=next;
+        check.checked=false;
+        schedule.update();
+        $('gesture-status').textContent=(s.name||'待辦')+'的下次日期為 '+next;
+      }
       s.done=check.checked;
       head.classList.toggle('task-completed',check.checked);
       save();
@@ -572,7 +626,7 @@ function section(s){
   bindSort(list,s.id);
   const box=shopping
     ?el('section',{className:'store'},head,list,purchaseForm(s))
-    :el('section',{className:'store'},head,taskDate(s),list);
+    :el('section',{className:'store'},head,schedule.element,list);
   box.style.setProperty('--c',COLORS[s.color%COLORS.length]);
   return box;
 }
