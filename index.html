@@ -33,7 +33,7 @@ ul{position:relative;list-style:none;margin:0;padding:0}
 .sortable{cursor:grab;-webkit-user-select:none;user-select:none}
 .sortable :is(input,textarea,[contenteditable]){-webkit-user-select:text;user-select:text;cursor:auto}
 .sortable input[type=checkbox]{cursor:pointer}
-.sortable.reordering{z-index:2;cursor:grabbing;transform:translateY(var(--sort-offset,0px))}
+.sortable.reordering{z-index:2;cursor:grabbing;opacity:.8;transform:translateY(var(--sort-offset,0px))}
 .item-row{position:relative;overflow:hidden}
 .item-content{position:relative;background:var(--store-surface);touch-action:pan-y;transform:translateX(var(--swipe-offset,0px)) scale(var(--drag-scale,1));transition:transform .18s ease,box-shadow .18s ease}
 .item-main{display:flex;align-items:center;gap:8px;padding-inline-start:20px;min-height:44px}
