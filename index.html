@@ -35,6 +35,7 @@ ul{position:relative;list-style:none;margin:0;padding:0}
 .sortable input[type=checkbox]{cursor:pointer}
 .sortable.reordering{z-index:2;cursor:grabbing;opacity:.8;transform:translateY(var(--sort-offset,0px))}
 .item-row{position:relative;overflow:hidden}
+.item-row:not(.sortable){cursor:auto}
 .item-content{position:relative;background:var(--store-surface);touch-action:pan-y;transform:translateX(var(--swipe-offset,0px)) scale(var(--drag-scale,1));transition:transform .18s ease,box-shadow .18s ease}
 .item-main{display:flex;align-items:center;gap:8px;padding-inline-start:20px;min-height:44px}
 .item-row.swiping .item-content{transition:none;user-select:none}
@@ -339,9 +340,13 @@ function row(it,shopping){
   const body=el('div',{className:shopping?'body shopping-body':'body'},text,...quantity,del,photo.choose);
   const main=el('div',{className:'item-main'},box,body);
   const content=el('div',{className:'item-content'},main,photo.sourceMenu,photo.panel,...photo.inputs);
-  const itemRow=el('li',{className:'item-row sortable'+(it.done?' done':''),tabIndex:0},actions,content);
-  itemRow.dataset.sortId=String(it.id);
-  itemRow.dataset.done=String(Boolean(it.done));
+  const itemRow=el('li',{className:'item-row'+(it.done?' done':'')},actions,content);
+  if(!shopping){
+    itemRow.classList.add('sortable');
+    itemRow.tabIndex=0;
+    itemRow.dataset.sortId=String(it.id);
+    itemRow.dataset.done=String(Boolean(it.done));
+  }
   bindSwipe(itemRow,content,actions);
   return itemRow;
 }
@@ -502,7 +507,8 @@ function bindSort(list,saveOrder){
   }
   function sortableRow(target){
     const row=target.closest('.sortable');
-    return row?.parentElement===list?row:null;
+    const item=target.closest('.item-row');
+    return row?.parentElement===list&&(!item||item===row)?row:null;
   }
   function grabTarget(target){
     return target.closest('input,button,select,textarea,label,a,[contenteditable]')?null:sortableRow(target);
@@ -782,7 +788,7 @@ function section(s){
   }
   const mine=items.filter(i=>i.store===s.id).sort((a,b)=>a.done-b.done);
   const list=el('ul',{},...mine.map(item=>row(item,shopping)));
-  bindSort(list,row=>{items=sortedEntries(items,list,row,item=>item.store===s.id);});
+  if(!shopping)bindSort(list,row=>{items=sortedEntries(items,list,row,item=>item.store===s.id);});
   const box=shopping
     ?el('section',{className:'store sortable',tabIndex:0},head,list,purchaseForm(s))
     :el('section',{className:'store sortable',tabIndex:0},head,schedule.element,list);

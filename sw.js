@@ -1,4 +1,4 @@
-const CACHE='shopping-v22';
+const CACHE='shopping-v23';
 const FILES=['./','index.html','photos.js','manifest.webmanifest','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>{
   e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()));
