@@ -3,20 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>待辦事項</title>
+<title>待辦清單</title>
 <meta name="theme-color" content="#0a6cdc">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <style>
-:root{color-scheme:light;--bg:#fff;--ink:#111418;--muted:#767b84;--accent:#0a6cdc;--line:#e3e4e8}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#000;--ink:#f4f4f6;--muted:#8e929b;--accent:#4a9dff;--line:#2c2d31}}
+:root{color-scheme:light;--bg:#fff;--ink:#111418;--muted:#767b84;--task-accent:#0a6cdc;--shopping-accent:#157347;--accent:var(--task-accent);--line:#e3e4e8}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#000;--ink:#f4f4f6;--muted:#8e929b;--task-accent:#4a9dff;--shopping-accent:#64cca1;--line:#2c2d31}}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,"PingFang TC","Noto Sans TC",sans-serif}
+body[data-mode=shopping]{--accent:var(--shopping-accent)}
 .wrap{max-width:560px;margin:auto;padding-left:16px;padding-right:16px}
 header{padding-top:calc(env(safe-area-inset-top) + 24px)}
-h1{margin:0;font-size:2.2rem;color:var(--accent)}
-header p{margin:0;color:var(--muted)}
+h1{display:flex;align-items:center;gap:12px;margin:0;font-size:2.2rem;color:var(--accent)}
+h1 img{flex:none;border-radius:9px}
+#status{margin:0;color:var(--muted)}
+.list-tabs{display:flex;gap:4px;margin:14px 0 4px;padding:4px;background:var(--line);border-radius:12px}
+.list-tabs button{flex:1;min-height:44px;border:1px solid transparent;border-radius:8px;color:var(--tab-accent);font-weight:650}
+#tasks-tab{--tab-accent:var(--task-accent)}
+#shopping-tab{--tab-accent:var(--shopping-accent)}
+.list-tabs button[aria-pressed=true]{background:var(--bg);border-color:var(--tab-accent)}
 main{padding-bottom:calc(env(safe-area-inset-bottom) + 90px)}
 input,select,button{font:inherit;color:inherit;background:transparent;border:0;padding:8px 0;min-width:0}
 button{cursor:pointer;color:var(--accent)}
@@ -66,6 +73,7 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .head{display:flex;align-items:center;gap:8px;border-bottom:2px solid var(--accent)}
 .head input{flex:1;font-size:1.2rem;font-weight:700}
 .head button{color:var(--muted);font-size:.9rem}
+.head .move-list{min-height:44px;flex:none;color:var(--accent);white-space:nowrap;font-size:.8rem}
 button svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0}
 .body .photo-pick{width:44px;height:44px;color:var(--accent)}
@@ -88,12 +96,17 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
 </style>
 </head>
 <body>
-<header><div class="wrap"><h1>待辦事項</h1><p id="status" aria-live="polite"></p></div></header>
+<header><div class="wrap"><h1><img src="icon-192.png" width="40" height="40" alt="">待辦清單</h1></div></header>
 <main class="wrap">
+<nav class="list-tabs" aria-label="清單類型">
+  <button id="tasks-tab" type="button" aria-pressed="true" aria-controls="list">待辦事項</button>
+  <button id="shopping-tab" type="button" aria-pressed="false" aria-controls="list">購買清單</button>
+</nav>
+<p id="status" aria-live="polite"></p>
 <div id="list"></div>
 <div id="gesture-status" role="status" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
 <div class="tools">
-  <button id="addStore">新增</button>
+  <button id="addStore">新增待辦清單</button>
   <button id="clear" hidden>清除完成</button>
   <button id="install" hidden>安裝到裝置</button>
 </div>
@@ -102,14 +115,21 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
 <script type="module">
 import { getPhoto, savePhoto, deletePhoto, deleteUnusedPhotos, preparePhoto } from './photos.js';
 
-const $=id=>document.getElementById(id), KEY='shopping-list', SKEY='shopping-stores';
+const $=id=>document.getElementById(id), KEY='shopping-list', SKEY='shopping-stores', MODE_KEY='shopping-list-mode';
+const MODES={
+  tasks:{group:'待辦清單',title:'待辦名稱',clear:'清除完成',add:'新增待辦清單'},
+  shopping:{group:'商家',title:'商家名稱',clear:'清除已買',add:'新增商家'}
+};
 let items=[], stores=[], backup, timer, openSwipe, closePhotoSources;
+let activeMode='tasks';
 const photoViews=new Map(),photoJobs=new Set();
 const load=k=>{try{const v=JSON.parse(localStorage.getItem(k));if(Array.isArray(v))return v}catch{}return []};
 items=load(KEY);stores=load(SKEY);
+try{if(localStorage.getItem(MODE_KEY)==='shopping')activeMode='shopping'}catch{}
 const uid=()=>Date.now()+Math.random();
-if(!stores.length)stores=[{id:uid(),name:''}];
-// 舊版清單的品項放到第一個商家
+if(!stores.length)stores=[{id:uid(),name:'',kind:'tasks'}];
+// 既有清單沿用目前的待辦分類，品項與照片仍使用原本的識別碼。
+for(const store of stores)store.kind??='tasks';
 for(const i of items)if(!stores.some(s=>s.id===i.store))i.store=stores[0].id;
 
 const COLORS=['#1677e8','#e8871e','#2e9e5b','#a453c9','#d9486e','#12959f'];
@@ -274,13 +294,13 @@ function photoPanel(item){
   return {inputs:[picker,camera],choose,sourceMenu,panel};
 }
 
-function row(it){
+function row(it,shopping){
   const box=input('完成 '+it.name,{type:'checkbox',checked:it.done});
   box.onchange=()=>{it.done=box.checked;save();render()};
   const text=input('編輯品項',{value:it.name});
   text.oninput=()=>{if(text.value.trim()){it.name=text.value.trim();save()}};
   text.onblur=()=>{text.value=it.name};
-  const qty=quantityControl(it.qty??1,'數量',value=>{it.qty=value;save()});
+  const quantity=shopping?[quantityControl(it.qty??1,'數量',value=>{it.qty=value;save()}).element]:[];
   const del=iconButton('del','刪除 '+it.name);
   const swipeDelete=iconButton('del','刪除 '+it.name);
   del.classList.add('inline-delete');
@@ -289,7 +309,7 @@ function row(it){
   handle.classList.add('drag-handle');
   const actions=el('div',{className:'swipe-actions',hidden:true},swipeDelete);
   const photo=photoPanel(it);
-  const main=el('div',{className:'item-main'},box,el('div',{className:'body'},text,photo.choose,qty.element,handle,del));
+  const main=el('div',{className:'item-main'},box,el('div',{className:'body'},text,photo.choose,...quantity,handle,del));
   const content=el('div',{className:'item-content'},main,photo.sourceMenu,photo.panel,...photo.inputs);
   const itemRow=el('li',{className:'item-row'+(it.done?' done':'')},actions,content);
   itemRow.dataset.itemId=String(it.id);
@@ -462,41 +482,63 @@ function bindSort(list,storeId){
   });
 }
 function section(s){
-  const title=input('待辦名稱',{value:s.name,placeholder:'輸入待辦名稱'});
+  const mode=MODES[s.kind],shopping=s.kind==='shopping';
+  const title=input(mode.title,{value:s.name,placeholder:'輸入'+mode.title});
   title.oninput=()=>{s.name=title.value;save()};
-  const head=el('div',{className:'head'},title);
+  const destination=shopping?'tasks':'shopping';
+  const move=el('button',{type:'button',className:'move-list',textContent:shopping?'移到待辦':'移到購買'});
+  move.onclick=()=>{
+    s.kind=destination;
+    save();
+    switchMode(destination);
+    $(destination+'-tab').focus();
+  };
+  const head=el('div',{className:'head'},title,move);
   if(stores.length>1){
-    const del=iconButton('del','刪除待辦');
-    del.onclick=()=>remove(i=>i.store===s.id,s,'已刪除待辦和其中的項目');
+    const del=iconButton('del','刪除'+mode.group);
+    del.onclick=()=>remove(i=>i.store===s.id,s,'已刪除'+mode.group+'和其中的項目');
     head.append(del);
   }
   const mine=items.filter(i=>i.store===s.id).sort((a,b)=>a.done-b.done);
   const name=input('項目',{className:'new-item-name',placeholder:'新增項目',required:true,autocomplete:'off',enterKeyHint:'done'});
   name.id='add-'+s.id;
-  const qty=quantityControl(1,'數量');
+  const qty=shopping?quantityControl(1,'數量'):null;
   const ring=el('span',{className:'ring'});
-  const form=el('form',{},ring,name,qty.element,iconButton('add','加入','submit'));
+  const form=el('form',{},ring,name,...(qty?[qty.element]:[]),iconButton('add','加入','submit'));
   form.onsubmit=e=>{
     e.preventDefault();
     if(!name.value.trim())return;
-    items.push({id:uid(),store:s.id,name:name.value.trim(),qty:qty.read(),done:false});
+    items.push({id:uid(),store:s.id,name:name.value.trim(),qty:qty?.read()??1,done:false});
     save();render();$(name.id).focus();
   };
-  const list=el('ul',{},...mine.map(row));
+  const list=el('ul',{},...mine.map(item=>row(item,shopping)));
   bindSort(list,s.id);
   const box=el('section',{className:'store'},head,list,form);
   box.style.setProperty('--c',COLORS[s.color%COLORS.length]);
   return box;
 }
+function switchMode(mode){
+  if(mode===activeMode)return;
+  activeMode=mode;
+  try{localStorage.setItem(MODE_KEY,mode)}catch{}
+  render();
+}
 function render(){
   openSwipe=undefined;
   closePhotoSources=undefined;
+  document.body.dataset.mode=activeMode;
   for(const view of photoViews.values())view.dispose();
   photoViews.clear();
-  $('list').replaceChildren(...stores.map(section));
-  const todo=items.filter(i=>!i.done).length, done=items.length-todo;
-  $('status').textContent=!items.length?'清單是空的，先加第一個項目吧。':todo?'還有 '+todo+' 樣未完成':'全部完成了！';
-  $('clear').hidden=!done;
+  const groups=stores.filter(store=>store.kind===activeMode);
+  const ids=new Set(groups.map(store=>store.id));
+  const visibleItems=items.filter(item=>ids.has(item.store));
+  $('list').replaceChildren(...groups.map(section));
+  for(const mode of Object.keys(MODES))$(mode+'-tab').setAttribute('aria-pressed',String(mode===activeMode));
+  const todo=visibleItems.filter(item=>!item.done).length;
+  $('status').textContent=!visibleItems.length?'清單是空的。':todo?`還有 ${todo} 項${activeMode==='shopping'?'待買':'未完成'}`:activeMode==='shopping'?'全部買齊了！':'全部完成了！';
+  $('addStore').textContent=MODES[activeMode].add;
+  $('clear').textContent=MODES[activeMode].clear;
+  $('clear').hidden=visibleItems.length===todo;
 }
 function remove(match,store,text){
   backup={items:[...items],stores:[...stores]};
@@ -521,10 +563,14 @@ $('undo').onclick=()=>{
   save();render();$('toast').hidden=true;
 };
 $('addStore').onclick=()=>{
-  stores.push({id:uid(),name:'',color:nextColor()});save();render();
+  stores.push({id:uid(),name:'',color:nextColor(),kind:activeMode});save();render();
   $('list').lastChild.querySelector('input').focus();
 };
-$('clear').onclick=()=>remove(i=>i.done,null,'已清除完成的項目');
+for(const mode of Object.keys(MODES))$(mode+'-tab').onclick=()=>switchMode(mode);
+$('clear').onclick=()=>{
+  const ids=new Set(stores.filter(store=>store.kind===activeMode).map(store=>store.id));
+  remove(item=>item.done&&ids.has(item.store),null,activeMode==='shopping'?'已清除買好的品項':'已清除完成的項目');
+};
 document.addEventListener('pointerdown',event=>{
   if(openSwipe&&!openSwipe.row.contains(event.target))openSwipe.close();
 });

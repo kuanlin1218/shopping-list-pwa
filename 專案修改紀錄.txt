@@ -42,3 +42,35 @@
 手機瀏覽器：待實機確認相簿與原生相機是否按預期開啟。
 主畫面 PWA：待實機確認相簿與原生相機是否按預期開啟。
 外部操作：尚未上傳或部署。發布時更新 index.html 和 sw.js，並確認上一版新增的 photos.js 已在儲存庫中。
+
+2026-12-14
+變更：在同一 App 加入藍色「待辦事項」及綠色「購買清單」頁籤。既有分組先歸到待辦，可在清單標題旁將整組移到另一個頁籤。項目、完成狀態、排序、數量及本機照片保留。兩個頁籤各自清除已完成項目，購買清單顯示數量控制。PWA 名稱更新為「待辦與購買清單」，快取更新至 shopping-v7。
+檔案：index.html、manifest.webmanifest、sw.js、README.md、專案修改紀錄.txt。
+驗證：JavaScript 語法檢查與模擬測試通過，包括兩種頁籤新增、切換樣式、各自清除、復原、跨頁籤移動保留照片及重開後狀態。v6 至 v7 的模擬快取更新與離線載入通過。
+手機瀏覽器：待實機確認。
+主畫面 PWA：待實機確認新版介面與 App 名稱。
+外部操作：尚未上傳或部署。發布時更新 index.html、manifest.webmanifest、sw.js 及 README.md，並確認 photos.js 已在儲存庫中。
+
+2026-12-14
+變更：App、網頁標題與 README 統一改名為「待辦清單」。手機安裝名稱已同步更新，兩個頁籤維持「待辦事項」與「購買清單」。離線快取更新至 shopping-v8。
+檔案：index.html、manifest.webmanifest、sw.js、README.md、專案修改紀錄.txt。
+驗證：網頁標題、顯示名稱、安裝名稱與文件一致。sw.js 語法檢查，以及 v7 至 v8 的模擬快取更新及離線載入通過。
+手機瀏覽器：待實機確認頁面標題。
+主畫面 PWA：待實機確認已安裝 App 的名稱更新。
+外部操作：尚未上傳或部署。發布時更新 index.html、manifest.webmanifest、sw.js 和 README.md。
+
+2026-12-14
+變更：手機安裝名稱前加上 📋，顯示為「📋 待辦清單」。同步更新 manifest 與 iOS 主畫面名稱標記，離線快取更新至 shopping-v9。
+檔案：index.html、manifest.webmanifest、sw.js、README.md、專案修改紀錄.txt。
+驗證：核對安裝名稱、網頁標題與圖示路徑，通過 sw.js 語法及 v9 模擬快取更新與離線讀取。
+手機瀏覽器：待實機確認安裝畫面的名稱。
+主畫面 PWA：待實機確認表情符號及既有安裝的名稱更新。
+外部操作：尚未上傳或部署。發布時更新 index.html、manifest.webmanifest、sw.js 和 README.md。
+
+2026-12-14
+變更：在頁面上方「待辦清單」標題的左側顯示現有 App 圖示。手機安裝名稱改回純文字「待辦清單」。離線快取更新至 shopping-v10。
+檔案：index.html、manifest.webmanifest、sw.js、README.md、專案修改紀錄.txt。
+驗證：核對標題順序、圖示尺寸及手機安裝名稱，通過 sw.js 語法、快取更新及新版標題與圖示的模擬離線讀取。
+手機瀏覽器：待實機確認標題與圖示對齊。
+主畫面 PWA：待實機確認頁內標題與安裝名稱。
+外部操作：尚未上傳或部署。發布時更新 index.html、manifest.webmanifest、sw.js 和 README.md。

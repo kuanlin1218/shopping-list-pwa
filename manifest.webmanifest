@@ -1,6 +1,6 @@
 {
-  "name": "待辦事項",
-  "short_name": "待辦事項",
+  "name": "待辦清單",
+  "short_name": "待辦清單",
   "lang": "zh-Hant",
   "start_url": "./",
   "scope": "./",
