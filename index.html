@@ -12,7 +12,7 @@
 :root{color-scheme:light;--bg:#fff;--ink:#111418;--muted:#767b84;--accent:#0a6cdc;--line:#e3e4e8}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#000;--ink:#f4f4f6;--muted:#8e929b;--accent:#4a9dff;--line:#2c2d31}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,"PingFang TC","Noto Sans TC",sans-serif}
+body{margin:0;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,"PingFang TC","Noto Sans TC",sans-serif}
 .wrap{max-width:560px;margin:auto;padding-left:16px;padding-right:16px}
 header{padding-top:calc(env(safe-area-inset-top) + 24px)}
 h1{margin:0;font-size:2.2rem;color:var(--accent)}
@@ -24,32 +24,44 @@ h2{font-size:1.05rem;margin:22px 0 0}
 ul{list-style:none;margin:0;padding:0}
 li{display:flex;align-items:center;gap:12px}
 .body{flex:1;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-width:0}
-.body input{flex:1}
-.body small{color:var(--muted)}
+.body>input{flex:1}
 input[type=checkbox],.ring{appearance:none;width:24px;height:24px;flex:none;margin:0;padding:0;border:2px solid var(--muted);border-radius:50%}
 input[type=checkbox]:checked{border-color:var(--accent);background:radial-gradient(circle,var(--accent) 0 7px,transparent 8px)}
-.done .body input{color:var(--muted)}
+.done .body>input{color:var(--muted)}
 .body button{color:var(--muted);font-size:.9rem}
 form{display:flex;align-items:center;gap:12px;margin-top:12px}
 .ring{border-style:dashed}
-#name{flex:1}
-#qty{width:44px;text-align:center}
-#cat{color:var(--muted);max-width:110px}
+.new-item-name{flex:1}
+.quantity{display:inline-flex;align-items:center;flex:none}
+.quantity input{width:42px;text-align:center;appearance:textfield}
+.quantity input::-webkit-inner-spin-button,.quantity input::-webkit-outer-spin-button{appearance:none;margin:0}
+.quantity button{width:44px;height:44px;padding:0;color:var(--accent);font-size:1.05rem}
 .tools{display:flex;flex-wrap:wrap;gap:20px;margin-top:16px}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);max-width:528px;margin:auto;display:flex;justify-content:space-between;align-items:center;background:var(--ink);color:var(--bg);padding:4px 16px;border-radius:12px}
 #toast button{color:inherit;font-weight:700}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input:not([type=checkbox]){-webkit-tap-highlight-color:transparent;border-radius:0}
+input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .store{margin-top:16px;padding:4px 14px 2px;border-radius:16px;background:color-mix(in srgb,var(--c) 14%,var(--bg));border:1px solid color-mix(in srgb,var(--c) 45%,var(--bg))}
 .store .head{border-color:var(--c)}
 .store .body{border-color:color-mix(in srgb,var(--c) 30%,transparent)}
 .store form{margin-top:0}
-.done .body input{text-decoration:line-through}
+.done .body>input{text-decoration:line-through}
 .head{display:flex;align-items:center;gap:8px;border-bottom:2px solid var(--accent)}
 .head input{flex:1;font-size:1.2rem;font-weight:700}
 .head button{color:var(--muted);font-size:.9rem}
 button svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0}
+@media(max-width:420px){
+  .body{display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:0 8px}
+  .body>input{grid-column:1;grid-row:1}
+  .body>.icon{grid-column:2;grid-row:1}
+  .body>.quantity{grid-column:1/-1;grid-row:2;justify-self:start}
+  .store form{display:grid;grid-template-columns:24px minmax(0,1fr) 40px;gap:0 12px}
+  .store form>.quantity{grid-column:2/-1;grid-row:2;justify-self:start}
+  .store form>.icon{grid-column:3;grid-row:1}
+}
 </style>
 </head>
 <body>
@@ -94,16 +106,39 @@ function iconButton(icon,label,type='button'){
 function input(label,props){
   const n=el('input',props);n.setAttribute('aria-label',label);return n;
 }
+function quantityControl(initial,label,onChange){
+  const field=input(label,{type:'number',inputMode:'numeric',min:1,value:initial});
+  let quantity=initial;
+  function read(){
+    const typed=field.valueAsNumber;
+    return Number.isFinite(typed)?Math.max(1,Math.round(typed)):quantity;
+  }
+  function commit(value){
+    field.value=value;
+    if(value===quantity)return;
+    quantity=value;
+    onChange?.(value);
+  }
+  field.onchange=()=>commit(read());
+  const decrease=el('button',{type:'button',textContent:'−'});
+  const increase=el('button',{type:'button',textContent:'+'});
+  decrease.setAttribute('aria-label','減少'+label);
+  increase.setAttribute('aria-label','增加'+label);
+  decrease.onclick=()=>commit(Math.max(1,read()-1));
+  increase.onclick=()=>commit(read()+1);
+  return {element:el('div',{className:'quantity'},decrease,field,increase),read};
+}
 function row(it){
   const box=input('完成 '+it.name,{type:'checkbox',checked:it.done});
   box.onchange=()=>{it.done=box.checked;save();render()};
   const text=input('編輯品項',{value:it.name});
   text.oninput=()=>{if(text.value.trim()){it.name=text.value.trim();save()}};
   text.onblur=()=>{text.value=it.name};
+  const qty=quantityControl(it.qty??1,'數量',value=>{it.qty=value;save()});
   const del=iconButton('del','刪除 '+it.name);
   del.onclick=()=>remove(x=>x===it,null,'已刪除「'+it.name+'」');
   return el('li',{className:it.done?'done':''},box,
-    el('div',{className:'body'},text,el('small',{textContent:it.qty>1?'× '+it.qty:''}),del));
+    el('div',{className:'body'},text,qty.element,del));
 }
 function section(s){
   const title=input('商家名稱',{value:s.name,placeholder:'輸入商家名稱'});
@@ -115,15 +150,15 @@ function section(s){
     head.append(del);
   }
   const mine=items.filter(i=>i.store===s.id).sort((a,b)=>a.done-b.done);
-  const name=input('品項',{placeholder:'新增項目',required:true,autocomplete:'off',enterKeyHint:'done'});
-  name.id='add-'+s.id;name.style.flex=1;
-  const qty=input('數量',{type:'number',min:1,value:1});qty.style.width='44px';
+  const name=input('品項',{className:'new-item-name',placeholder:'新增項目',required:true,autocomplete:'off',enterKeyHint:'done'});
+  name.id='add-'+s.id;
+  const qty=quantityControl(1,'數量');
   const ring=el('span',{className:'ring'});
-  const form=el('form',{},ring,name,qty,iconButton('add','加入','submit'));
+  const form=el('form',{},ring,name,qty.element,iconButton('add','加入','submit'));
   form.onsubmit=e=>{
     e.preventDefault();
     if(!name.value.trim())return;
-    items.push({id:uid(),store:s.id,name:name.value.trim(),qty:Math.max(1,+qty.value||1),done:false});
+    items.push({id:uid(),store:s.id,name:name.value.trim(),qty:qty.read(),done:false});
     save();render();$(name.id).focus();
   };
   const box=el('section',{className:'store'},head,el('ul',{},...mine.map(row)),form);
@@ -155,6 +190,11 @@ $('addStore').onclick=()=>{
   $('list').lastChild.querySelector('input').focus();
 };
 $('clear').onclick=()=>remove(i=>i.done,null,'已清除買好的品項');
+document.addEventListener('pointerup',event=>{
+  const active=document.activeElement;
+  if(event.button===0&&active?.matches('input:not([type=checkbox])')
+    &&!event.target.closest('input,button,select,textarea,label,a,[contenteditable]'))active.blur();
+});
 let prompt_;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;$('install').hidden=false});
 $('install').onclick=()=>{prompt_.prompt();$('install').hidden=true};
