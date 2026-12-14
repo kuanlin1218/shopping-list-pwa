@@ -81,23 +81,27 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .done .body>input{text-decoration:line-through}
 .head{display:flex;align-items:center;gap:8px;border-bottom:2px solid var(--accent)}
 .head>.list-title{flex:1;font-size:1.5rem;font-weight:700}
-.card-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;min-height:44px;margin-top:4px}
+.card-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px 10px;min-height:44px;margin-top:4px}
 .card-actions .move-list{min-height:44px;padding-inline:8px;white-space:nowrap;font-size:.8rem}
+.card-actions .clear-date{min-height:44px;white-space:nowrap;font-size:.8rem}
 .card-actions .icon{width:44px;height:44px;color:var(--muted)}
+.card-actions .task-not-due{margin-inline-end:auto;color:var(--muted);font-size:.8rem}
 .task-check{display:grid;place-items:center;flex:0 0 36px;min-height:44px}
 .task-check input:disabled{opacity:.45}
 .task-completed>.list-title{color:var(--muted);text-decoration:line-through}
-.task-date{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:4px 10px;margin-left:44px;padding-block:4px}
-.task-date label{display:grid;grid-template-columns:2.5em minmax(0,1fr);align-items:center;gap:8px;min-width:0;color:var(--muted);font-size:.875rem}
-.task-date input,.task-repeat select{width:100%;min-height:44px;border-bottom:1px solid var(--line);color:var(--ink);font-size:1rem}
+.task-date{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(44px,auto));align-items:center;gap:4px 10px;margin-left:44px;padding-block:4px}
+.task-date label{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:5px;min-width:0;color:var(--muted);font-size:.875rem;white-space:nowrap}
+.task-date input,.task-date select{width:100%;min-height:44px;border-bottom:1px solid var(--line);color:var(--ink);font-size:1rem}
 .task-date input::-webkit-date-and-time-value{text-align:left}
-.task-date button{grid-column:2;min-height:44px;white-space:nowrap;font-size:.8rem}
-.task-repeat{grid-column:3}
-.task-repeat select:disabled{color:var(--muted)}
-.task-date .task-not-due{grid-column:1/-1;color:var(--muted);font-size:.8rem}
+.task-date :is(input,select):disabled{color:var(--muted)}
+.task-reminder-preview{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:500px){
-  .task-date{grid-template-columns:minmax(0,1fr) auto;margin-left:0}
-  .task-repeat{grid-column:1/-1;grid-row:2}
+  .task-date{margin-left:0}
+}
+@media(max-width:390px){
+  .task-date{column-gap:8px}
+  .task-date label{font-size:.8rem;gap:4px}
+  .task-date input,.task-date select{font-size:.875rem}
 }
 .legacy-item-mark{flex:0 0 24px;text-align:center;color:var(--muted)}
 button svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -678,22 +682,57 @@ function refreshTaskAvailability(){
 function taskDate(store,onScheduleChange){
   const date=input('待辦日期',{type:'date',value:store.date??''});
   const label=el('label',{},el('span',{textContent:'日期'}),date);
-  const clear=el('button',{type:'button',textContent:'清除日期',hidden:!date.value});
+  const time=input('待辦時間',{type:'time'});
+  const timeLabel=el('label',{},el('span',{textContent:'時間'}),time);
+  const clear=el('button',{type:'button',className:'clear-date',textContent:'清除日期',hidden:!date.value});
   const repeat=el('select',{},...[
     ['', '不重複'],['daily','每日'],['monthly','每月'],['yearly','每年']
   ].map(([value,textContent])=>el('option',{value,textContent})));
-  const repeatLabel=el('label',{className:'task-repeat'},el('span',{textContent:'重複'}),repeat);
+  const repeatLabel=el('label',{},el('span',{textContent:'重複'}),repeat);
+  const reminder=el('select',{},...[
+    ['', '不通知'],['0','準時'],['5','5 分鐘前'],['10','10 分鐘前'],
+    ['30','30 分鐘前'],['60','1 小時前'],['120','2 小時前'],['1440','1 天前']
+  ].map(([value,textContent])=>el('option',{value,textContent})));
+  const reminderLabel=el('label',{},el('span',{textContent:'多久通知'}),reminder);
+  const reminderPreview=el('output',{id:'reminder-preview-'+store.id,className:'task-reminder-preview',hidden:true});
+  reminder.setAttribute('aria-describedby',reminderPreview.id);
   const notice=el('span',{className:'task-not-due',textContent:'日期未到，暫不能勾選',hidden:true});
+  function updateReminder(){
+    reminder.disabled=!date.value||!time.value;
+    reminder.value=reminder.disabled?'':String(store.reminderMinutes??'');
+    reminder.title='';
+    reminderPreview.hidden=true;
+    if(reminder.value==='')return;
+    const [year,month,day]=date.value.split('-').map(Number);
+    const [hour,minute]=time.value.split(':').map(Number);
+    const due=new Date(0);
+    due.setFullYear(year,month-1,day);
+    due.setHours(hour,minute,0,0);
+    const sendAt=new Date(due.getTime()-Number(reminder.value)*60000);
+    if(!Number.isFinite(sendAt.getTime()))return;
+    reminderPreview.textContent='預定通知 '+sendAt.toLocaleString('zh-TW',{
+      year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+    })+'（推播尚未啟用）';
+    reminder.title=reminderPreview.textContent;
+    reminderPreview.hidden=false;
+  }
   function update(){
     date.value=store.date??'';
+    time.disabled=!date.value;
+    time.value=date.value?store.time??'':'';
     clear.hidden=!date.value;
     repeat.disabled=!date.value;
     repeat.value=date.value?store.repeat??'':'';
+    updateReminder();
   }
   update();
   date.onchange=()=>{
     store.date=date.value;
-    if(!store.date)store.repeat='';
+    if(!store.date){
+      store.repeat='';
+      delete store.time;
+      delete store.reminderMinutes;
+    }
     store.repeatDay=store.repeat?Number(date.value.split('-')[2]):undefined;
     update();
     onScheduleChange();
@@ -706,12 +745,24 @@ function taskDate(store,onScheduleChange){
     onScheduleChange();
     save();
   };
+  time.onchange=()=>{
+    store.time=time.value;
+    if(!store.time)delete store.reminderMinutes;
+    updateReminder();
+    save();
+  };
+  reminder.onchange=()=>{
+    if(reminder.value==='')delete store.reminderMinutes;
+    else store.reminderMinutes=Number(reminder.value);
+    updateReminder();
+    save();
+  };
   clear.onclick=event=>{
     date.value='';
     date.onchange();
     if(event.detail===0)date.focus();
   };
-  return {element:el('div',{className:'task-date'},label,clear,repeatLabel,notice),update,notice};
+  return {element:el('div',{className:'task-date'},label,timeLabel,repeatLabel,reminderLabel,reminderPreview),update,notice,clear};
 }
 
 function purchaseForm(store){
@@ -783,7 +834,7 @@ function section(s){
     switchMode(destination);
     $(destination+'-tab').focus();
   };
-  const actions=el('footer',{className:'card-actions'},move);
+  const actions=el('footer',{className:'card-actions'},...(schedule?[schedule.notice,schedule.clear]:[]),move);
   if(!shopping||stores.length>1){
     const del=iconButton('del','刪除'+mode.group);
     del.onclick=()=>remove(()=>false,'已刪除'+mode.group,[s]);
