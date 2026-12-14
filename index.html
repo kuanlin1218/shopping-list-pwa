@@ -22,7 +22,12 @@ input,select,button{font:inherit;color:inherit;background:transparent;border:0;p
 button{cursor:pointer;color:var(--accent)}
 h2{font-size:1.05rem;margin:22px 0 0}
 ul{list-style:none;margin:0;padding:0}
-li{display:flex;align-items:center;gap:12px}
+.item-row{position:relative;overflow:hidden}
+.item-content{position:relative;display:flex;align-items:center;gap:12px;background:var(--store-surface);touch-action:pan-y;transform:translateX(var(--swipe-offset,0px));transition:transform .18s ease}
+.item-row.swiping .item-content{transition:none;user-select:none}
+.item-row.reordering .item-content{background:color-mix(in srgb,var(--accent) 18%,var(--store-surface))}
+.swipe-actions{position:absolute;inset:0 0 0 auto;display:grid;place-items:center;width:72px;background:#b4232d}
+.swipe-actions .icon{width:44px;height:44px;color:#fff}
 .body{flex:1;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-width:0}
 .body>input{flex:1}
 input[type=checkbox],.ring{appearance:none;width:24px;height:24px;flex:none;margin:0;padding:0;border:2px solid var(--muted);border-radius:50%}
@@ -43,7 +48,7 @@ form{display:flex;align-items:center;gap:12px;margin-top:12px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input:not([type=checkbox]){-webkit-tap-highlight-color:transparent;border-radius:0}
 input:not([type=checkbox]):focus{outline:none;box-shadow:none}
-.store{margin-top:16px;padding:4px 14px 2px;border-radius:16px;background:color-mix(in srgb,var(--c) 14%,var(--bg));border:1px solid color-mix(in srgb,var(--c) 45%,var(--bg))}
+.store{--store-surface:color-mix(in srgb,var(--c) 14%,var(--bg));margin-top:16px;padding:4px 14px 2px;border-radius:16px;background:var(--store-surface);border:1px solid color-mix(in srgb,var(--c) 45%,var(--bg))}
 .store .head{border-color:var(--c)}
 .store .body{border-color:color-mix(in srgb,var(--c) 30%,transparent)}
 .store form{margin-top:0}
@@ -53,21 +58,28 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .head button{color:var(--muted);font-size:.9rem}
 button svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0}
+.body .drag-handle{width:44px;height:44px;cursor:grab;touch-action:none;user-select:none}
+.reordering .drag-handle{cursor:grabbing}
+@media(pointer:coarse){.body>.inline-delete:not(:focus-visible){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);pointer-events:none}}
+@media(prefers-reduced-motion:reduce){.item-content{transition:none}}
 @media(max-width:420px){
-  .body{display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:0 8px}
+  .body{display:grid;grid-template-columns:minmax(0,1fr) 44px 40px;gap:0 4px}
   .body>input{grid-column:1;grid-row:1}
-  .body>.icon{grid-column:2;grid-row:1}
+  .body>.drag-handle{grid-column:2;grid-row:1}
+  .body>.inline-delete{grid-column:3;grid-row:1}
   .body>.quantity{grid-column:1/-1;grid-row:2;justify-self:start}
   .store form{display:grid;grid-template-columns:24px minmax(0,1fr) 40px;gap:0 12px}
   .store form>.quantity{grid-column:2/-1;grid-row:2;justify-self:start}
   .store form>.icon{grid-column:3;grid-row:1}
 }
+@media(max-width:420px) and (pointer:coarse){.body{grid-template-columns:minmax(0,1fr) 44px}}
 </style>
 </head>
 <body>
 <header><div class="wrap"><h1>購物清單</h1><p id="status" aria-live="polite"></p></div></header>
 <main class="wrap">
 <div id="list"></div>
+<div id="gesture-status" role="status" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
 <div class="tools">
   <button id="addStore">新增商家</button>
   <button id="clear" hidden>清除已買</button>
@@ -77,7 +89,7 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">復原</button></div>
 <script>
 const $=id=>document.getElementById(id), KEY='shopping-list', SKEY='shopping-stores';
-let items=[], stores=[], backup, timer;
+let items=[], stores=[], backup, timer, openSwipe;
 const load=k=>{try{const v=JSON.parse(localStorage.getItem(k));if(Array.isArray(v))return v}catch{}return []};
 items=load(KEY);stores=load(SKEY);
 const uid=()=>Date.now()+Math.random();
@@ -96,7 +108,7 @@ function el(tag,props={},...kids){
   const n=Object.assign(document.createElement(tag),props);
   n.append(...kids);return n;
 }
-const ICONS={add:'M12 5v14M5 12h14',del:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5'};
+const ICONS={add:'M12 5v14M5 12h14',del:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',grip:'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1'};
 function iconButton(icon,label,type='button'){
   const b=el('button',{type,className:'icon',title:label});
   b.setAttribute('aria-label',label);
@@ -136,9 +148,147 @@ function row(it){
   text.onblur=()=>{text.value=it.name};
   const qty=quantityControl(it.qty??1,'數量',value=>{it.qty=value;save()});
   const del=iconButton('del','刪除 '+it.name);
-  del.onclick=()=>remove(x=>x===it,null,'已刪除「'+it.name+'」');
-  return el('li',{className:it.done?'done':''},box,
-    el('div',{className:'body'},text,qty.element,del));
+  const swipeDelete=iconButton('del','刪除 '+it.name);
+  del.classList.add('inline-delete');
+  del.onclick=swipeDelete.onclick=()=>remove(x=>x===it,null,'已刪除「'+it.name+'」');
+  const handle=iconButton('grip','拖曳排序 '+it.name+'，也可按上下方向鍵');
+  handle.classList.add('drag-handle');
+  const actions=el('div',{className:'swipe-actions',hidden:true},swipeDelete);
+  const content=el('div',{className:'item-content'},box,el('div',{className:'body'},text,qty.element,handle,del));
+  const itemRow=el('li',{className:'item-row'+(it.done?' done':'')},actions,content);
+  itemRow.dataset.itemId=String(it.id);
+  itemRow.dataset.done=String(Boolean(it.done));
+  bindSwipe(itemRow,content,actions);
+  return itemRow;
+}
+
+function bindSwipe(itemRow,content,actions){
+  const width=72;
+  let opened=false, gesture, suppressClick=false;
+  function show(open){
+    if(open)openSwipe?.close();
+    opened=open;
+    actions.hidden=!open;
+    content.style.setProperty('--swipe-offset',open?`-${width}px`:'0px');
+    if(open)openSwipe={row:itemRow,close:()=>show(false)};
+    else if(openSwipe?.row===itemRow)openSwipe=undefined;
+  }
+  content.addEventListener('pointerdown',event=>{
+    suppressClick=false;
+    if(!event.isPrimary||event.button!==0||event.pointerType==='mouse'
+      ||event.target.closest('button,.quantity,input[type=checkbox]'))return;
+    if(event.target===document.activeElement&&event.target.matches('input'))return;
+    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,swiping:false,offset:opened?-width:0};
+  });
+  content.addEventListener('pointermove',event=>{
+    if(gesture?.id!==event.pointerId)return;
+    const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+    if(!gesture.swiping){
+      if(Math.abs(dy)>10&&Math.abs(dy)>=Math.abs(dx)){gesture=undefined;return;}
+      if(Math.abs(dx)<10||Math.abs(dx)<Math.abs(dy)*1.2||(!opened&&dx>0))return;
+      gesture.swiping=true;
+      content.setPointerCapture(event.pointerId);
+      itemRow.classList.add('swiping');
+      actions.hidden=false;
+    }
+    gesture.offset=Math.max(-width,Math.min(0,(opened?-width:0)+dx));
+    content.style.setProperty('--swipe-offset',`${gesture.offset}px`);
+  });
+  function finish(event){
+    if(gesture?.id!==event.pointerId)return;
+    const {swiping,offset}=gesture;
+    gesture=undefined;
+    if(!swiping)return;
+    itemRow.classList.remove('swiping');
+    suppressClick=true;
+    show(event.type==='pointerup'?offset<=-width/2:opened);
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])content.addEventListener(type,finish);
+  content.addEventListener('click',event=>{
+    if(!suppressClick||event.detail===0)return;
+    suppressClick=false;
+    event.preventDefault();
+    event.stopPropagation();
+  },true);
+}
+
+function bindSort(list,storeId){
+  let drag,frame;
+  const sibling=(row,direction)=>{
+    const next=direction<0?row.previousElementSibling:row.nextElementSibling;
+    return next?.dataset.done===row.dataset.done?next:null;
+  };
+  function saveOrder(row){
+    const byId=new Map(items.filter(item=>item.store===storeId).map(item=>[String(item.id),item]));
+    const ordered=Array.from(list.children,child=>byId.get(child.dataset.itemId));
+    let index=0;
+    items=items.map(item=>item.store===storeId?ordered[index++]:item);
+    save();
+    $('gesture-status').textContent=`${byId.get(row.dataset.itemId).name} 已移到第 ${Array.from(list.children).indexOf(row)+1} 項`;
+  }
+  function moveRow(y){
+    const previous=sibling(drag.row,-1),next=sibling(drag.row,1);
+    if(previous){
+      const bounds=previous.getBoundingClientRect();
+      if(y<bounds.top+bounds.height/2){previous.before(drag.row);return true;}
+    }
+    if(next){
+      const bounds=next.getBoundingClientRect();
+      if(y>bounds.top+bounds.height/2){next.after(drag.row);return true;}
+    }
+    return false;
+  }
+  function scrollAtEdge(){
+    if(!drag?.active)return;
+    if(drag.y<52&&sibling(drag.row,-1))window.scrollBy(0,-10);
+    if(drag.y>window.innerHeight-52&&sibling(drag.row,1))window.scrollBy(0,10);
+    moveRow(drag.y);
+    frame=requestAnimationFrame(scrollAtEdge);
+  }
+  list.addEventListener('pointerdown',event=>{
+    const handle=event.target.closest('.drag-handle');
+    if(!handle||!event.isPrimary||event.button!==0||drag)return;
+    openSwipe?.close();
+    const row=handle.closest('.item-row');
+    if(!sibling(row,-1)&&!sibling(row,1))return;
+    drag={row,id:event.pointerId,y:event.clientY,start:event.clientY,after:row.nextElementSibling,active:false};
+    list.setPointerCapture(event.pointerId);
+  });
+  list.addEventListener('pointermove',event=>{
+    if(drag?.id!==event.pointerId)return;
+    drag.y=event.clientY;
+    if(drag.active){moveRow(drag.y);return;}
+    if(Math.abs(drag.y-drag.start)<6)return;
+    drag.active=true;
+    drag.row.classList.add('reordering');
+    scrollAtEdge();
+  });
+  function finish(event){
+    if(drag?.id!==event.pointerId)return;
+    const {row,after,active}=drag;
+    if(active&&event.type==='pointerup'){
+      for(let steps=1;steps<list.children.length&&moveRow(event.clientY);steps++){}
+    }
+    drag=undefined;
+    cancelAnimationFrame(frame);
+    row.classList.remove('reordering');
+    if(!active||row.nextElementSibling===after)return;
+    if(event.type==='pointerup')saveOrder(row);
+    else list.insertBefore(row,after);
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])list.addEventListener(type,finish);
+  list.addEventListener('keydown',event=>{
+    const handle=event.target.closest('.drag-handle');
+    if(!handle||!['ArrowUp','ArrowDown'].includes(event.key))return;
+    event.preventDefault();
+    const row=handle.closest('.item-row'),up=event.key==='ArrowUp';
+    const next=sibling(row,up?-1:1);
+    if(!next)return;
+    openSwipe?.close();
+    if(up)next.before(row);else next.after(row);
+    handle.focus();
+    saveOrder(row);
+  });
 }
 function section(s){
   const title=input('商家名稱',{value:s.name,placeholder:'輸入商家名稱'});
@@ -161,11 +311,14 @@ function section(s){
     items.push({id:uid(),store:s.id,name:name.value.trim(),qty:qty.read(),done:false});
     save();render();$(name.id).focus();
   };
-  const box=el('section',{className:'store'},head,el('ul',{},...mine.map(row)),form);
+  const list=el('ul',{},...mine.map(row));
+  bindSort(list,s.id);
+  const box=el('section',{className:'store'},head,list,form);
   box.style.setProperty('--c',COLORS[s.color%COLORS.length]);
   return box;
 }
 function render(){
+  openSwipe=undefined;
   $('list').replaceChildren(...stores.map(section));
   const todo=items.filter(i=>!i.done).length, done=items.length-todo;
   $('status').textContent=!items.length?'清單是空的，先加第一樣東西吧。':todo?'還有 '+todo+' 樣要買':'全部買齊了！';
@@ -182,7 +335,7 @@ function remove(match,store,text){
 $('undo').onclick=()=>{
   backup.stores.forEach((s,n)=>{if(!stores.includes(s))stores.splice(n,0,s)});
   const have=new Set(items.map(i=>i.id));
-  items.push(...backup.items.filter(i=>!have.has(i.id)));
+  backup.items.forEach((item,index)=>{if(!have.has(item.id))items.splice(index,0,item)});
   save();render();$('toast').hidden=true;
 };
 $('addStore').onclick=()=>{
@@ -190,6 +343,9 @@ $('addStore').onclick=()=>{
   $('list').lastChild.querySelector('input').focus();
 };
 $('clear').onclick=()=>remove(i=>i.done,null,'已清除買好的品項');
+document.addEventListener('pointerdown',event=>{
+  if(openSwipe&&!openSwipe.row.contains(event.target))openSwipe.close();
+});
 document.addEventListener('pointerup',event=>{
   const active=document.activeElement;
   if(event.button===0&&active?.matches('input:not([type=checkbox])')
