@@ -29,17 +29,22 @@ input,select,button{font:inherit;color:inherit;background:transparent;border:0;p
 button{cursor:pointer;color:var(--accent)}
 h2{font-size:1.05rem;margin:22px 0 0}
 ul{position:relative;list-style:none;margin:0;padding:0}
+#list{position:relative;display:flow-root}
+.sortable{cursor:grab;-webkit-user-select:none;user-select:none}
+.sortable :is(input,textarea,[contenteditable]){-webkit-user-select:text;user-select:text;cursor:auto}
+.sortable input[type=checkbox]{cursor:pointer}
+.sortable.reordering{z-index:2;cursor:grabbing;transform:translateY(var(--sort-offset,0px))}
 .item-row{position:relative;overflow:hidden}
 .item-content{position:relative;background:var(--store-surface);touch-action:pan-y;transform:translateX(var(--swipe-offset,0px)) scale(var(--drag-scale,1));transition:transform .18s ease,box-shadow .18s ease}
-.item-main{display:flex;align-items:center;gap:8px}
+.item-main{display:flex;align-items:center;gap:8px;padding-inline-start:20px;min-height:44px}
 .item-row.swiping .item-content{transition:none;user-select:none}
-.item-row.reordering{z-index:1;overflow:visible}
+.item-row.reordering{overflow:visible}
 .item-row.reordering .item-content{--drag-scale:1.02;border-radius:10px;box-shadow:0 6px 16px #0004,0 1px 3px #0003;background:color-mix(in srgb,var(--accent) 18%,var(--store-surface))}
 .swipe-actions{position:absolute;inset:0 0 0 auto;display:grid;place-items:center;width:72px;background:#b4232d}
 .swipe-actions .icon{width:44px;height:44px;color:#fff}
 .body{flex:1;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-width:0}
 .body>input{flex:1}
-.item-photo,.photo-sources{margin-left:84px}
+.item-photo,.photo-sources{margin-left:52px}
 .item-photo{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;padding-bottom:4px}
 .item-photo button{min-height:44px;font-size:.875rem}
 .photo-sources{display:flex;flex-wrap:wrap;gap:0 16px}
@@ -66,7 +71,8 @@ form{display:flex;align-items:center;gap:12px;margin-top:12px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input:not([type=checkbox]){-webkit-tap-highlight-color:transparent;border-radius:0}
 input:not([type=checkbox]):focus{outline:none;box-shadow:none}
-.store{--store-surface:color-mix(in srgb,var(--c) 14%,var(--bg));margin-top:16px;padding:4px 14px 2px;border-radius:16px;background:var(--store-surface);border:1px solid color-mix(in srgb,var(--c) 45%,var(--bg))}
+.store{position:relative;--store-surface:color-mix(in srgb,var(--c) 14%,var(--bg));margin-top:16px;padding:12px 14px 10px;border-radius:16px;background:var(--store-surface);border:1px solid color-mix(in srgb,var(--c) 45%,var(--bg));transition:box-shadow .18s ease}
+.store.reordering{transform:translateY(var(--sort-offset,0px)) scale(var(--card-scale,1.02));box-shadow:0 10px 24px #0004,0 2px 6px #0002}
 .store .head{border-color:var(--c)}
 .store .body{border-color:color-mix(in srgb,var(--c) 30%,transparent)}
 .store form{margin-top:0}
@@ -94,12 +100,11 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 button svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;padding:0}
 .body .photo-pick{width:44px;height:44px;color:var(--accent)}
-.item-main>.drag-handle{width:44px;height:44px;cursor:grab;touch-action:none;user-select:none}
-.reordering .drag-handle{cursor:grabbing}
 @media(pointer:coarse){.body>.inline-delete:not(:focus-visible){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);pointer-events:none}}
 @media(prefers-reduced-motion:reduce){
-  .item-content{transition:none}
+  .item-content,.store{transition:none}
   .item-row.reordering .item-content{--drag-scale:1}
+  .store.reordering{--card-scale:1}
 }
 @media(max-width:420px){
   .body{display:grid;grid-template-columns:minmax(0,1fr) 40px 44px;gap:0 4px}
@@ -172,7 +177,7 @@ function el(tag,props={},...kids){
   const n=Object.assign(document.createElement(tag),props);
   n.append(...kids);return n;
 }
-const ICONS={add:'M12 5v14M5 12h14',del:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',grip:'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',camera:'M3 8h4l2-3h6l2 3h4v12H3z M15 13.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0'};
+const ICONS={add:'M12 5v14M5 12h14',del:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',camera:'M3 8h4l2-3h6l2 3h4v12H3z M15 13.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0'};
 function iconButton(icon,label,type='button'){
   const b=el('button',{type,className:'icon',title:label});
   b.setAttribute('aria-label',label);
@@ -329,15 +334,13 @@ function row(it,shopping){
   const swipeDelete=iconButton('del','刪除 '+it.name);
   del.classList.add('inline-delete');
   del.onclick=swipeDelete.onclick=()=>remove(x=>x===it,'已刪除「'+it.name+'」');
-  const handle=iconButton('grip','拖曳排序 '+it.name+'，也可按上下方向鍵');
-  handle.classList.add('drag-handle');
   const actions=el('div',{className:'swipe-actions',hidden:true},swipeDelete);
   const photo=photoPanel(it);
   const body=el('div',{className:shopping?'body shopping-body':'body'},text,...quantity,del,photo.choose);
-  const main=el('div',{className:'item-main'},handle,box,body);
+  const main=el('div',{className:'item-main'},box,body);
   const content=el('div',{className:'item-content'},main,photo.sourceMenu,photo.panel,...photo.inputs);
-  const itemRow=el('li',{className:'item-row'+(it.done?' done':'')},actions,content);
-  itemRow.dataset.itemId=String(it.id);
+  const itemRow=el('li',{className:'item-row sortable'+(it.done?' done':''),tabIndex:0},actions,content);
+  itemRow.dataset.sortId=String(it.id);
   itemRow.dataset.done=String(Boolean(it.done));
   bindSwipe(itemRow,content,actions);
   return itemRow;
@@ -360,6 +363,7 @@ function bindSwipe(itemRow,content,actions){
     gesture={id,x,y,source,swiping:false,offset:opened?-width:0};
   }
   function move(x,y){
+    if(itemRow.closest('.reordering')){if(gesture)finish(true);return false;}
     const dx=x-gesture.x,dy=y-gesture.y;
     if(!gesture.swiping){
       if(Math.abs(dy)>=10&&Math.abs(dy)>Math.abs(dx)){gesture=undefined;return false;}
@@ -428,21 +432,26 @@ function bindSwipe(itemRow,content,actions){
   },true);
 }
 
-function bindSort(list,storeId){
-  let drag,frame;
+function sortedEntries(entries,list,row,belongsToList){
+  const byId=new Map(entries.filter(belongsToList).map(entry=>[String(entry.id),entry]));
+  const children=Array.from(list.children);
+  const ordered=children.map(child=>byId.get(child.dataset.sortId));
+  let index=0;
+  $('gesture-status').textContent=`${byId.get(row.dataset.sortId).name} 已移到第 ${children.indexOf(row)+1} 項`;
+  return entries.map(entry=>belongsToList(entry)?ordered[index++]:entry);
+}
+
+function bindSort(list,saveOrder){
+  let drag,frame,holdTimer,ignoreClick=false;
   const animations=new WeakMap();
   const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
   const sibling=(row,direction)=>{
     const next=direction<0?row.previousElementSibling:row.nextElementSibling;
     return next?.dataset.done===row.dataset.done?next:null;
   };
-  function saveOrder(row){
-    const byId=new Map(items.filter(item=>item.store===storeId).map(item=>[String(item.id),item]));
-    const ordered=Array.from(list.children,child=>byId.get(child.dataset.itemId));
-    let index=0;
-    items=items.map(item=>item.store===storeId?ordered[index++]:item);
+  function commit(row){
+    saveOrder(row);
     save();
-    $('gesture-status').textContent=`${byId.get(row.dataset.itemId).name} 已移到第 ${Array.from(list.children).indexOf(row)+1} 項`;
   }
   function animateReorder(rows,move){
     if(motionPreference.matches||typeof list.animate!=='function'){
@@ -462,8 +471,8 @@ function bindSort(list,storeId){
       ],{duration:180,easing:'ease-out'}));
     }
   }
-  function swap(row,neighbor,up){
-    animateReorder([row,neighbor],()=>{
+  function swap(row,neighbor,up,dragging=false){
+    animateReorder(dragging?[neighbor]:[row,neighbor],()=>{
       if(up)neighbor.before(row);else neighbor.after(row);
     });
   }
@@ -472,61 +481,140 @@ function bindSort(list,storeId){
     const top=list.getBoundingClientRect().top;
     // 用排版位置判斷換位，避免尚在移動的品項觸發回彈。
     const middle=item=>top+item.offsetTop+item.offsetHeight/2;
-    if(previous&&y<middle(previous)){swap(row,previous,true);return true;}
-    if(next&&y>middle(next)){swap(row,next,false);return true;}
+    if(previous&&y<middle(previous)){swap(row,previous,true,true);return true;}
+    if(next&&y>middle(next)){swap(row,next,false,true);return true;}
     return false;
+  }
+  function followPointer(){
+    const top=list.getBoundingClientRect().top+drag.row.offsetTop;
+    drag.row.style.setProperty('--sort-offset',`${drag.y-drag.grabY-top}px`);
   }
   function scrollAtEdge(){
     if(!drag?.active)return;
-    if(drag.y<52&&sibling(drag.row,-1))window.scrollBy(0,-10);
-    if(drag.y>window.innerHeight-52&&sibling(drag.row,1))window.scrollBy(0,10);
-    moveRow(drag.y);
+    if(!drag.row.isConnected){finish(false);return;}
+    if(drag.moved){
+      if(drag.y<52&&sibling(drag.row,-1))window.scrollBy(0,-10);
+      if(drag.y>window.innerHeight-52&&sibling(drag.row,1))window.scrollBy(0,10);
+      moveRow(drag.y);
+    }
+    followPointer();
     frame=requestAnimationFrame(scrollAtEdge);
   }
-  list.addEventListener('pointerdown',event=>{
-    const handle=event.target.closest('.drag-handle');
-    if(!handle||!event.isPrimary||event.button!==0||drag)return;
-    openSwipe?.close();
-    const row=handle.closest('.item-row');
+  function sortableRow(target){
+    const row=target.closest('.sortable');
+    return row?.parentElement===list?row:null;
+  }
+  function grabTarget(target){
+    return target.closest('input,button,select,textarea,label,a,[contenteditable]')?null:sortableRow(target);
+  }
+  function start(target,id,x,y,source){
+    ignoreClick=false;
+    const row=grabTarget(target);
+    if(!row||drag)return;
     if(!sibling(row,-1)&&!sibling(row,1))return;
-    drag={row,id:event.pointerId,y:event.clientY,start:event.clientY,after:row.nextElementSibling,active:false};
-    list.setPointerCapture(event.pointerId);
-  });
-  list.addEventListener('pointermove',event=>{
-    if(drag?.id!==event.pointerId)return;
-    drag.y=event.clientY;
-    if(drag.active){moveRow(drag.y);return;}
-    if(Math.abs(drag.y-drag.start)<6)return;
-    drag.active=true;
-    drag.row.classList.add('reordering');
-    scrollAtEdge();
-  });
-  function finish(event){
-    if(drag?.id!==event.pointerId)return;
-    const {row,after,active}=drag;
-    if(active&&event.type==='pointerup'){
-      for(let steps=1;steps<list.children.length&&moveRow(event.clientY);steps++){}
+    drag={row,id,source,x,y,startY:y,after:row.nextElementSibling,active:false,moved:false};
+    holdTimer=setTimeout(()=>{
+      if(!row.isConnected){finish(false);return;}
+      openSwipe?.close();
+      animations.get(row)?.cancel();
+      drag.grabY=drag.y-list.getBoundingClientRect().top-row.offsetTop;
+      if(source==='pointer')list.setPointerCapture(id);
+      drag.active=true;
+      row.classList.add('reordering');
+      scrollAtEdge();
+    },420);
+  }
+  function move(x,y){
+    if(!drag.active){
+      if(Math.hypot(x-drag.x,y-drag.startY)>8)finish(false);
+      return false;
+    }
+    drag.y=y;
+    drag.moved ||= Math.abs(y-drag.startY)>3;
+    if(drag.moved)moveRow(y);
+    followPointer();
+    return true;
+  }
+  function finish(drop){
+    if(!drag)return;
+    const {row,after,active,moved,y}=drag;
+    clearTimeout(holdTimer);
+    if(drop&&active&&moved){
+      for(let steps=1;steps<list.children.length&&moveRow(y);steps++){}
+      followPointer();
     }
     drag=undefined;
     cancelAnimationFrame(frame);
-    row.classList.remove('reordering');
-    if(!active||row.nextElementSibling===after)return;
-    if(event.type==='pointerup')saveOrder(row);
-    else animateReorder(list.children,()=>list.insertBefore(row,after));
+    if(!active)return;
+    ignoreClick=true;
+    const changed=row.nextElementSibling!==after;
+    const restore=!drop&&changed&&row.parentElement===list;
+    animateReorder(restore?list.children:[row],()=>{
+      if(restore)list.insertBefore(row,after);
+      row.classList.remove('reordering');
+      row.style.removeProperty('--sort-offset');
+    });
+    if(drop&&changed)commit(row);
   }
-  for(const type of ['pointerup','pointercancel','lostpointercapture'])list.addEventListener(type,finish);
-  list.addEventListener('keydown',event=>{
-    const handle=event.target.closest('.drag-handle');
-    if(!handle||!['ArrowUp','ArrowDown'].includes(event.key))return;
+  list.addEventListener('pointerdown',event=>{
+    if(event.pointerType!=='touch'&&event.isPrimary&&event.button===0){
+      start(event.target,event.pointerId,event.clientX,event.clientY,'pointer');
+    }
+  });
+  const matchesPointer=event=>drag?.source==='pointer'&&drag.id===event.pointerId;
+  list.addEventListener('pointermove',event=>{
+    if(matchesPointer(event)&&move(event.clientX,event.clientY))event.preventDefault();
+  });
+  list.addEventListener('pointerleave',event=>{if(matchesPointer(event)&&!drag.active)finish(false);});
+  list.addEventListener('pointerup',event=>{
+    if(!matchesPointer(event))return;
+    if(drag.active)move(event.clientX,event.clientY);
+    finish(true);
+  });
+  list.addEventListener('pointercancel',event=>{if(matchesPointer(event))finish(false);});
+  list.addEventListener('lostpointercapture',event=>{if(event.target===list&&matchesPointer(event))finish(false);});
+  list.addEventListener('touchstart',event=>{
+    if(event.touches.length!==1){if(drag?.source==='touch')finish(false);return;}
+    const touch=event.changedTouches[0];
+    start(event.target,touch.identifier,touch.clientX,touch.clientY,'touch');
+  },{passive:true});
+  const trackedTouch=event=>drag?.source==='touch'&&Array.from(event.changedTouches).find(touch=>touch.identifier===drag.id);
+  list.addEventListener('touchmove',event=>{
+    const touch=trackedTouch(event);
+    if(!touch)return;
+    if(drag.active&&!event.cancelable){finish(false);return;}
+    if(move(touch.clientX,touch.clientY)&&event.cancelable)event.preventDefault();
+  },{passive:false});
+  list.addEventListener('touchend',event=>{
+    const touch=trackedTouch(event);
+    if(!touch)return;
+    if(drag.active){
+      if(event.cancelable)event.preventDefault();
+      move(touch.clientX,touch.clientY);
+    }
+    finish(true);
+  },{passive:false});
+  list.addEventListener('touchcancel',event=>{if(trackedTouch(event))finish(false);});
+  list.addEventListener('contextmenu',event=>{if(drag&&grabTarget(event.target))event.preventDefault();});
+  list.addEventListener('click',event=>{
+    if(!ignoreClick||event.detail===0)return;
+    ignoreClick=false;
     event.preventDefault();
-    const row=handle.closest('.item-row'),up=event.key==='ArrowUp';
+    event.stopPropagation();
+  },true);
+  list.addEventListener('keydown',event=>{
+    const row=sortableRow(event.target);
+    if(row!==event.target||drag||!['ArrowUp','ArrowDown'].includes(event.key))return;
+    event.preventDefault();
+    const up=event.key==='ArrowUp';
     const next=sibling(row,up?-1:1);
     if(!next)return;
     openSwipe?.close();
     swap(row,next,up);
-    handle.focus();
-    saveOrder(row);
+    row.focus();
+    commit(row);
   });
+  return ()=>finish(false);
 }
 function taskDone(store){
   if(typeof store.done==='boolean')return store.done;
@@ -687,10 +775,11 @@ function section(s){
   }
   const mine=items.filter(i=>i.store===s.id).sort((a,b)=>a.done-b.done);
   const list=el('ul',{},...mine.map(item=>row(item,shopping)));
-  bindSort(list,s.id);
+  bindSort(list,row=>{items=sortedEntries(items,list,row,item=>item.store===s.id);});
   const box=shopping
-    ?el('section',{className:'store'},head,list,purchaseForm(s))
-    :el('section',{className:'store'},head,schedule.element,list);
+    ?el('section',{className:'store sortable',tabIndex:0},head,list,purchaseForm(s))
+    :el('section',{className:'store sortable',tabIndex:0},head,schedule.element,list);
+  box.dataset.sortId=String(s.id);
   function updateColor(){
     box.style.setProperty('--c',COLORS[s.color%COLORS.length]);
   }
@@ -714,6 +803,7 @@ function refreshStatus(groups=stores.filter(store=>store.kind===activeMode)){
   $('clear').hidden=!completed;
 }
 function render(){
+  cancelCardSort();
   openSwipe=undefined;
   closePhotoSources=undefined;
   taskAvailabilityViews.length=0;
@@ -778,6 +868,10 @@ let prompt_;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;$('install').hidden=false});
 $('install').onclick=()=>{prompt_.prompt();$('install').hidden=true};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+const cardList=$('list');
+const cancelCardSort=bindSort(cardList,row=>{
+  stores=sortedEntries(stores,cardList,row,store=>store.kind===activeMode);
+});
 save();render();prunePhotos();
 refreshTaskAvailability();
 document.addEventListener('visibilitychange',()=>{
