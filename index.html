@@ -9,8 +9,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <style>
-:root{color-scheme:light;--bg:#fff;--ink:#111418;--muted:#767b84;--task-accent:#0a6cdc;--shopping-accent:#157347;--accent:var(--task-accent);--line:#e3e4e8}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#000;--ink:#f4f4f6;--muted:#8e929b;--task-accent:#4a9dff;--shopping-accent:#64cca1;--line:#2c2d31}}
+:root{color-scheme:only light;--bg:#fff;--ink:#111418;--muted:#767b84;--task-accent:#0a6cdc;--shopping-accent:#157347;--accent:var(--task-accent);--line:#e3e4e8}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,"PingFang TC","Noto Sans TC",sans-serif}
 body[data-mode=shopping]{--accent:var(--shopping-accent)}
@@ -66,7 +65,8 @@ form{display:flex;align-items:center;gap:12px;margin-top:12px}
 .quantity{display:inline-flex;align-items:center;flex:none}
 .quantity input{width:56px;min-height:44px;border-bottom:1px solid var(--muted);text-align:center;appearance:textfield}
 .quantity input::-webkit-inner-spin-button,.quantity input::-webkit-outer-spin-button{appearance:none;margin:0}
-.tools{display:flex;flex-wrap:wrap;gap:20px;margin-top:16px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:20px;margin-top:16px}
+.sort-hint{color:var(--muted);font-size:.85rem}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);max-width:528px;margin:auto;display:flex;justify-content:space-between;align-items:center;background:var(--ink);color:var(--bg);padding:4px 16px;border-radius:12px}
 #toast button{color:inherit;font-weight:700}
 [hidden]{display:none!important}
@@ -81,8 +81,9 @@ input:not([type=checkbox]):focus{outline:none;box-shadow:none}
 .done .body>input{text-decoration:line-through}
 .head{display:flex;align-items:center;gap:8px;border-bottom:2px solid var(--accent)}
 .head>.list-title{flex:1;font-size:1.5rem;font-weight:700}
-.head button{color:var(--muted);font-size:.9rem}
-.head .move-list{min-height:44px;flex:none;color:var(--accent);white-space:nowrap;font-size:.8rem}
+.card-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;min-height:44px;margin-top:4px}
+.card-actions .move-list{min-height:44px;padding-inline:8px;white-space:nowrap;font-size:.8rem}
+.card-actions .icon{width:44px;height:44px;color:var(--muted)}
 .task-check{display:grid;place-items:center;flex:0 0 36px;min-height:44px}
 .task-check input:disabled{opacity:.45}
 .task-completed>.list-title{color:var(--muted);text-decoration:line-through}
@@ -141,7 +142,7 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
 <div class="tools">
   <button id="addStore">新增待辦清單</button>
   <button id="clear" hidden>清除完成</button>
-  <button id="install" hidden>安裝到裝置</button>
+  <span class="sort-hint">長按可拖曳排序</span>
 </div>
 </main>
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">復原</button></div>
@@ -772,6 +773,7 @@ function section(s){
     save();
     if(!shopping)refreshStatus();
   };
+  head.append(title);
   const destination=shopping?'tasks':'shopping';
   const move=el('button',{type:'button',className:'move-list',textContent:shopping?'移到待辦':'移到購買'});
   move.onclick=()=>{
@@ -781,18 +783,18 @@ function section(s){
     switchMode(destination);
     $(destination+'-tab').focus();
   };
-  head.append(title,move);
+  const actions=el('footer',{className:'card-actions'},move);
   if(!shopping||stores.length>1){
     const del=iconButton('del','刪除'+mode.group);
     del.onclick=()=>remove(()=>false,'已刪除'+mode.group,[s]);
-    head.append(del);
+    actions.append(del);
   }
   const mine=items.filter(i=>i.store===s.id).sort((a,b)=>a.done-b.done);
   const list=el('ul',{},...mine.map(item=>row(item,shopping)));
   if(!shopping)bindSort(list,row=>{items=sortedEntries(items,list,row,item=>item.store===s.id);});
   const box=shopping
-    ?el('section',{className:'store sortable',tabIndex:0},head,list,purchaseForm(s))
-    :el('section',{className:'store sortable',tabIndex:0},head,schedule.element,list);
+    ?el('section',{className:'store sortable',tabIndex:0},head,list,purchaseForm(s),actions)
+    :el('section',{className:'store sortable',tabIndex:0},head,schedule.element,list,actions);
   box.dataset.sortId=String(s.id);
   function updateColor(){
     box.style.setProperty('--c',COLORS[s.color%COLORS.length]);
@@ -878,9 +880,6 @@ document.addEventListener('pointerup',event=>{
   if(event.button===0&&active?.matches('input:not([type=checkbox])')
     &&!event.target.closest('input,button,select,textarea,label,a,[contenteditable]'))active.blur();
 });
-let prompt_;
-addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;$('install').hidden=false});
-$('install').onclick=()=>{prompt_.prompt();$('install').hidden=true};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 const cardList=$('list');
 const cancelCardSort=bindSort(cardList,row=>{
