@@ -102,6 +102,14 @@ export async function connectReminders({apiUrl,registration,button,status,keyFie
       if(typeof available.publicKey!=='string'||pushKey(available.publicKey).length!==65)throw new Error('通知服務尚未設定');
       config=available;
       subscription=await registration.pushManager.getSubscription();
+      const currentKey=subscription?.options?.applicationServerKey;
+      if(currentKey){
+        const expected=pushKey(config.publicKey),actual=new Uint8Array(currentKey);
+        if(actual.length!==expected.length||!actual.every((byte,index)=>byte===expected[index])){
+          await subscription.unsubscribe();
+          subscription=null;
+        }
+      }
       if(token&&(!subscription||Notification.permission!=='granted')){
         await request('reminders',{method:'DELETE',deviceToken:token}).catch(error=>{
           if(error.status!==401)throw error;

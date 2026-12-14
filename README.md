@@ -28,6 +28,8 @@
 | `photos.js` | 品項照片壓縮與本機儲存 |
 | `push.js` | 通知時間計算、手機訂閱與提醒同步 |
 | `server.js`、`package.json` | Node 通知 API、SQLite 排程與 Web Push 傳送 |
+| `worker.js`、`wrangler.toml`、`migrations/` | Cloudflare 通知端點、每分鐘排程與 D1 資料表 |
+| `cloudflare-secrets.js`、`push-protocol.js` | 產生 Cloudflare 推播金鑰和啟用碼、驗證推播資料 |
 | `manifest.webmanifest` | PWA 名稱、顯示模式、啟動網址與圖示 |
 | `sw.js` | 預先快取頁面資源，離線時從快取載入 |
 | `icon-192.png`、`icon-512.png` | 網站及主畫面圖示 |
@@ -49,14 +51,20 @@ npm run dev
 
 開啟 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。使用 `npm test` 執行通知排程和離線程式測試。
 
-## 手機背景通知
+## 在 Cloudflare 免費方案啟用背景通知
 
-1. 將 Node 通知服務放在支援 HTTPS、可持續運行的主機。GitHub Pages 可繼續放前端，並在 `index.html` 的 `reminder-api-origin` 填入通知服務的 HTTPS 網域。同站部署時留空。
-2. 將 `PUSH_ORIGIN` 設成網頁的來源，例如 `https://你的帳號.github.io`，後面不加儲存庫名稱或斜線。設定高強度的 `PUSH_ENROLLMENT_KEY` 和維護者聯絡方式 `PUSH_CONTACT`。若公開網路由反向代理提供 HTTPS，可依主機要求設定 `HOST` 和 `PORT`。
-3. 執行 `npm install` 和 `npm start`。將 `PUSH_DATA_DIR` 放在持久儲存空間，讓排程資料和 VAPID 金鑰在重新啟動後仍可使用。預設資料放在 `.push-data/`，應留在伺服器。
-4. 在手機開啟 App，選擇待辦日期、時間和提前量，再點待辦頁底部的「啟用通知」。依畫面輸入啟用碼、允許通知，並確認出現「此裝置已啟用背景通知」。每台裝置各自啟用。到時間後，點通知可回到清單。
+1. 從 VS Code 的專案終端機執行 `npm install`，再執行 `npx wrangler login`，在瀏覽器登入 Cloudflare。使用 Workers Free 與 D1 免費額度即可。[Workers 方案限制](https://developers.cloudflare.com/workers/platform/limits/) · [D1 用量與價格](https://developers.cloudflare.com/d1/platform/pricing/)
+2. 執行 `npx wrangler d1 create shopping-reminders`，把輸出的 `database_id` 填入 `wrangler.toml`，再執行 `npx wrangler d1 migrations apply shopping-reminders --remote`。[D1 指令](https://developers.cloudflare.com/workers/wrangler/commands/d1/)
+3. 執行 `npm run push:secrets -- https://你的帳號.github.io mailto:你的信箱`。網址請填 GitHub Pages 的來源，後面不加儲存庫路徑或斜線。啟用碼在產生的 `.push-data/cloudflare-secrets.json` 裡，欄位名是 `PUSH_ENROLLMENT_KEY`。請妥善保管這個檔案，避免公開私密金鑰或重新生成而使既有訂閱失效。
+4. 執行 `npx wrangler deploy`，再執行 `npx wrangler secret bulk .push-data/cloudflare-secrets.json`。開啟部署輸出的 `https://你的服務.workers.dev/api/push/config`，確認看得到 `publicKey` 和 `requiresKey`。[Wrangler 部署與秘密設定](https://developers.cloudflare.com/workers/wrangler/commands/workers/)
+5. 把 Worker 的 HTTPS 網域填入 `index.html` 的 `reminder-api-origin`，例如 `https://shopping-reminders.你的子網域.workers.dev`，再更新 GitHub Pages。保留原本的前端網址可沿用這台手機原有的清單資料。
+6. iPhone 從主畫面開啟清單，點待辦頁底部的「啟用通知」，輸入啟用碼並允許通知。新增一筆 3 分鐘後到期的待辦，選「準時」，等畫面顯示通知已啟用再關掉清單試收。Worker 每分鐘檢查排程，送達仍取決於排程觸發、網路與手機設定。[Cloudflare 排程](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
 
 通知服務只接收此裝置的推播訂閱、待辦名稱和提醒排程。購買清單與照片留在裝置。離線修改後，請在恢復連線時開啟清單，讓改期或取消通知同步至伺服器。
+
+## 自行架設 Node 通知服務
+
+若使用自己的 Node 主機，可執行 `npm start`。對外部署時提供 HTTPS，設定 `PUSH_ORIGIN`、`PUSH_CONTACT`、`PUSH_ENROLLMENT_KEY`，並讓 `PUSH_DATA_DIR` 指向持久儲存空間。預設本機資料位於 `.push-data/`。同站部署時 `reminder-api-origin` 可留空。
 
 ## 在手機安裝
 

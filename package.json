@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node --experimental-sqlite server.js",
     "start": "node --experimental-sqlite server.js",
-    "test": "node --experimental-sqlite --test"
+    "test": "node --experimental-sqlite --test",
+    "push:secrets": "node cloudflare-secrets.js"
   },
-  "dependencies": { "web-push": "3.6.7" }
+  "dependencies": { "web-push": "3.6.7", "@pushforge/builder": "2.0.5" },
+  "devDependencies": { "wrangler": "^4.0.0" }
 }

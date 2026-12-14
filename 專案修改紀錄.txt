@@ -238,6 +238,14 @@
 外部操作：尚未上傳、部署或發送真實通知。
 
 2026-12-14
+變更：新增 Cloudflare Workers 與 D1 背景通知版本。D1 保存裝置訂閱及提醒，Worker 每分鐘檢查並傳送。保留原本 Node 本機預覽，前端可連線至 Worker HTTPS 網域。離線快取更新為 shopping-v33。
+檔案：worker.js、wrangler.toml、migrations/0001_push.sql、cloudflare-secrets.js、push-protocol.js、server.js、push.js、sw.js、package.json、test/cloudflare.test.js、README.md、專案修改紀錄.txt。
+驗證：npm test 四項通過，涵蓋授權、D1 SQL 相容層、排程替換、並行傳送去重、重試、重複待辦下一期及失效訂閱。npm install 因 npm 登錄站 DNS 解析失敗，未能執行 Wrangler 建置或雲端驗證。
+手機瀏覽器：待實機確認。
+主畫面 PWA：待部署 Worker 及連接 D1 後，實測 iPhone 關閉清單後收件。
+外部操作：尚未上傳、部署、建立遠端 D1 或發送真實通知。
+
+2026-12-14
 變更：恢復兩個頁籤卡片底部的「移到購買／移到待辦」按鈕與雙向移動操作。離線快取更新為 shopping-v28。
 檔案：index.html、sw.js、README.md、專案修改紀錄.txt。
 驗證：Node 模擬確認兩個方向的移動、品項保留與重開後狀態，sw.js 語法檢查通過。

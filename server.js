@@ -1,23 +1,17 @@
 import { createServer } from 'node:http';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { deliveryWindow,digest,HttpError,minute,secretMatches,validateReminders,validateSubscription } from './push-protocol.js';
 
 const appDir=dirname(fileURLToPath(import.meta.url));
-const minute=60000, deliveryWindow=15*minute;
 const assets=new Map([
   ['index.html','text/html; charset=utf-8'],['sw.js','text/javascript; charset=utf-8'],
   ['photos.js','text/javascript; charset=utf-8'],['push.js','text/javascript; charset=utf-8'],
   ['manifest.webmanifest','application/manifest+json'],['icon-192.png','image/png'],['icon-512.png','image/png']
 ]);
-const digest=value=>createHash('sha256').update(value).digest('hex');
-const secretMatches=(a,b)=>typeof a==='string'&&timingSafeEqual(Buffer.from(digest(a)),Buffer.from(digest(b)));
-
-class HttpError extends Error{
-  constructor(status,message){super(message);this.status=status;}
-}
 
 async function readJson(req){
   if(req.headers['content-type']?.split(';')[0]!=='application/json')throw new HttpError(415,'需要 JSON 資料');
@@ -29,37 +23,6 @@ async function readJson(req){
   }
   if(size>262144)throw new HttpError(413,'通知資料超過上限');
   try{return JSON.parse(Buffer.concat(chunks));}catch{throw new HttpError(400,'通知資料格式錯誤');}
-}
-
-function validateSubscription(value){
-  const endpoint=value?.endpoint;
-  const validKey=(key,length)=>typeof key==='string'&&/^[\w-]+$/.test(key)&&Buffer.from(key,'base64url').length===length;
-  if(typeof endpoint!=='string'||endpoint.length>2048||!validKey(value.keys?.p256dh,65)||!validKey(value.keys?.auth,16)){
-    throw new HttpError(400,'推播訂閱資料無效');
-  }
-  let url;
-  try{url=new URL(endpoint);}catch{throw new HttpError(400,'推播訂閱網址無效');}
-  const host=url.hostname;
-  const knownHost=host==='fcm.googleapis.com'||host==='updates.push.services.mozilla.com'
-    ||host.endsWith('.push.apple.com')||host.endsWith('.notify.windows.com');
-  if(url.protocol!=='https:'||!knownHost||url.port||url.username||url.password||url.hash){
-    throw new HttpError(400,'此瀏覽器的推播服務未受到支援');
-  }
-  return {endpoint,keys:{p256dh:value.keys.p256dh,auth:value.keys.auth}};
-}
-
-function validateReminders(reminders,now){
-  if(!Array.isArray(reminders)||reminders.length>500)throw new HttpError(400,'每台裝置最多可排程 500 筆提醒');
-  const ids=new Set();
-  return reminders.map(job=>{
-    if(typeof job?.id!=='string'||!job.id||job.id.length>96||ids.has(job.id)
-      ||typeof job.title!=='string'||job.title.length>120||typeof job.dueLabel!=='string'||job.dueLabel.length>80
-      ||!Number.isSafeInteger(job.sendAt)||job.sendAt<0||job.sendAt>now+100*366*24*60*minute){
-      throw new HttpError(400,'提醒資料無效');
-    }
-    ids.add(job.id);
-    return job;
-  });
 }
 
 export function createReminderServer({database,publicKey,send,allowedOrigins,enrollmentKey='',now=Date.now}){
