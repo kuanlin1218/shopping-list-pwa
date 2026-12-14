@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>待辦清單</title>
 <meta name="theme-color" content="#0a6cdc">
+<meta name="reminder-api-origin" content="">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -67,6 +68,11 @@ form{display:flex;align-items:center;gap:12px;margin-top:12px}
 .quantity input::-webkit-inner-spin-button,.quantity input::-webkit-outer-spin-button{appearance:none;margin:0}
 .tools{display:flex;flex-wrap:wrap;align-items:center;gap:20px;margin-top:16px}
 .sort-hint{color:var(--muted);font-size:.85rem}
+.push-settings{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;flex-basis:100%;font-size:.85rem}
+.push-settings label{display:flex;align-items:center;gap:6px}
+.push-settings input{width:9em;border-bottom:1px solid var(--line)}
+.push-settings button{min-height:44px}
+.push-status{color:var(--muted)}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);max-width:528px;margin:auto;display:flex;justify-content:space-between;align-items:center;background:var(--ink);color:var(--bg);padding:4px 16px;border-radius:12px}
 #toast button{color:inherit;font-weight:700}
 [hidden]{display:none!important}
@@ -147,11 +153,17 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
   <button id="addStore">新增待辦清單</button>
   <button id="clear" hidden>清除完成</button>
   <span class="sort-hint">長按可拖曳排序</span>
+  <div id="push-settings" class="push-settings">
+    <label id="push-key-field" hidden>通知啟用碼<input id="push-key" type="password" autocomplete="off"></label>
+    <button id="push-toggle" type="button" hidden>啟用通知</button>
+    <span id="push-status" class="push-status" role="status"></span>
+  </div>
 </div>
 </main>
 <div id="toast" role="status" hidden><span id="msg"></span><button id="undo">復原</button></div>
 <script type="module">
 import { getPhoto, savePhoto, deletePhoto, deleteUnusedPhotos, preparePhoto } from './photos.js';
+import { connectReminders, reminderSchedule } from './push.js';
 
 const $=id=>document.getElementById(id), KEY='shopping-list', SKEY='shopping-stores', MODE_KEY='shopping-list-mode';
 const MODES={
@@ -159,6 +171,7 @@ const MODES={
   shopping:{group:'商家',title:'商家名稱',clear:'清除已買',add:'新增商家'}
 };
 let items=[], stores=[], backup, timer, openSwipe, closePhotoSources;
+let syncReminders;
 let activeMode='tasks';
 let taskAvailabilityTimer;
 const taskAvailabilityViews=[];
@@ -177,8 +190,19 @@ const COLORS=['#1677e8','#e8871e','#2e9e5b','#a453c9','#d9486e','#12959f'];
 const nextColor=()=>stores.length?(Math.max(...stores.map(s=>s.color??-1))+1):0;
 stores.forEach((s,n)=>s.color??=n);
 function save(){
-  try{localStorage.setItem(KEY,JSON.stringify(items));localStorage.setItem(SKEY,JSON.stringify(stores))}
+  try{localStorage.setItem(KEY,JSON.stringify(items));localStorage.setItem(SKEY,JSON.stringify(stores));syncReminders?.()}
   catch{alert('無法儲存，請檢查瀏覽器的儲存空間設定。')}
+}
+
+function getReminders(){
+  return stores.flatMap(store=>{
+    if(store.kind!=='tasks'||taskDone(store))return [];
+    const schedule=reminderSchedule(store);
+    return schedule?[{
+      id:String(store.id),title:store.name.trim().slice(0,120)||'待辦提醒',
+      sendAt:schedule.sendAt,dueLabel:schedule.dueLabel
+    }]:[];
+  });
 }
 function el(tag,props={},...kids){
   const n=Object.assign(document.createElement(tag),props);
@@ -703,16 +727,9 @@ function taskDate(store,onScheduleChange){
     reminder.title='';
     reminderPreview.hidden=true;
     if(reminder.value==='')return;
-    const [year,month,day]=date.value.split('-').map(Number);
-    const [hour,minute]=time.value.split(':').map(Number);
-    const due=new Date(0);
-    due.setFullYear(year,month-1,day);
-    due.setHours(hour,minute,0,0);
-    const sendAt=new Date(due.getTime()-Number(reminder.value)*60000);
-    if(!Number.isFinite(sendAt.getTime()))return;
-    reminderPreview.textContent='預定通知 '+sendAt.toLocaleString('zh-TW',{
-      year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
-    })+'（推播尚未啟用）';
+    const schedule=reminderSchedule(store);
+    if(!schedule)return;
+    reminderPreview.textContent='預定通知 '+schedule.sendLabel;
     reminder.title=reminderPreview.textContent;
     reminderPreview.hidden=false;
   }
@@ -875,6 +892,7 @@ function render(){
   closePhotoSources=undefined;
   taskAvailabilityViews.length=0;
   document.body.dataset.mode=activeMode;
+  $('push-settings').hidden=activeMode!=='tasks';
   for(const view of photoViews.values())view.dispose();
   photoViews.clear();
   const groups=stores.filter(store=>store.kind===activeMode);
@@ -931,12 +949,27 @@ document.addEventListener('pointerup',event=>{
   if(event.button===0&&active?.matches('input:not([type=checkbox])')
     &&!event.target.closest('input,button,select,textarea,label,a,[contenteditable]'))active.blur();
 });
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+async function initializeNotifications(){
+  const status=$('push-status');
+  try{
+    let registration;
+    if('serviceWorker' in navigator){
+      await navigator.serviceWorker.register('sw.js');
+      if('PushManager' in window)registration=await navigator.serviceWorker.ready;
+    }
+    const origin=document.querySelector('meta[name="reminder-api-origin"]').content.trim();
+    syncReminders=await connectReminders({
+      apiUrl:new URL('/api/push/',origin||location.href),registration,button:$('push-toggle'),status,
+      keyField:$('push-key-field'),keyInput:$('push-key'),getReminders
+    });
+  }catch{status.textContent='通知服務尚未連線';}
+}
 const cardList=$('list');
 const cancelCardSort=bindSort(cardList,row=>{
   stores=sortedEntries(stores,cardList,row,store=>store.kind===activeMode);
 });
 save();render();prunePhotos();
+void initializeNotifications();
 refreshTaskAvailability();
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden)refreshTaskAvailability();

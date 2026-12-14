@@ -1,0 +1,161 @@
+const dateFormat=new Intl.DateTimeFormat('zh-TW',{
+  year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+});
+
+export function reminderSchedule(store){
+  if(!store.date||!store.time||!Number.isInteger(store.reminderMinutes)||store.reminderMinutes<0)return null;
+  const [year,month,day]=store.date.split('-').map(Number);
+  const [hour,minute]=store.time.split(':').map(Number);
+  const due=new Date(0);
+  due.setFullYear(year,month-1,day);
+  due.setHours(hour,minute,0,0);
+  const sendAt=due.getTime()-store.reminderMinutes*60000;
+  if(!Number.isFinite(sendAt))return null;
+  return {sendAt,sendLabel:dateFormat.format(sendAt),dueLabel:dateFormat.format(due)};
+}
+
+function pushKey(publicKey){
+  const encoded=publicKey.replaceAll('-','+').replaceAll('_','/');
+  return Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
+}
+
+export async function connectReminders({apiUrl,registration,button,status,keyField,keyInput,getReminders}){
+  if(!registration||!('pushManager' in registration)||!('Notification' in window)){
+    status.textContent='此瀏覽器無法使用背景通知。iPhone 請從主畫面開啟。';
+    return null;
+  }
+  const storageKey='shopping-push-device:'+apiUrl.href;
+  let token=localStorage.getItem(storageKey),config,subscription;
+  let busy=false,syncing=false,dirty=false,lastSnapshot,timeout;
+
+  async function request(path,{method='GET',body,deviceToken,keepalive=false}={}){
+    const response=await fetch(new URL(path,apiUrl),{
+      method,cache:'no-store',keepalive,
+      headers:{...(body?{'Content-Type':'application/json'}:{}),...(deviceToken?{Authorization:'Bearer '+deviceToken}:{})},
+      body:body?JSON.stringify(body):undefined
+    });
+    const data=response.status===204?{}:await response.json().catch(()=>({}));
+    if(!response.ok){
+      const error=new Error(data.error??'通知服務暫時無法連線');
+      error.status=response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function updateControls(){
+    button.textContent=token?'停用通知':'啟用通知';
+    button.disabled=busy;
+    button.hidden=!config;
+    keyField.hidden=!config?.requiresKey||Boolean(token);
+  }
+
+  function setToken(value){
+    token=value;
+    if(value)localStorage.setItem(storageKey,value);
+    else localStorage.removeItem(storageKey);
+    lastSnapshot=undefined;
+    updateControls();
+  }
+
+  async function flush(){
+    clearTimeout(timeout);
+    if(!token||busy||syncing||!dirty)return;
+    const deviceToken=token;
+    const jobs=getReminders();
+    const snapshot=JSON.stringify(jobs);
+    dirty=false;
+    if(snapshot===lastSnapshot)return;
+    syncing=true;
+    try{
+      await request('reminders',{
+        method:'PUT',body:{reminders:jobs},deviceToken,keepalive:new TextEncoder().encode(snapshot).length<60000
+      });
+      if(deviceToken===token){lastSnapshot=snapshot;status.textContent='此裝置已啟用背景通知';}
+    }catch(error){
+      if(deviceToken===token){
+        if(error.status===401){
+          setToken(null);
+          status.textContent='通知訂閱已失效，請重新啟用。';
+        }else{
+          dirty=true;
+          status.textContent='通知設定尚未同步，連線後會重試。';
+          timeout=setTimeout(flush,30000);
+        }
+      }
+    }finally{
+      syncing=false;
+      if(token&&dirty&&deviceToken===token&&snapshot!==JSON.stringify(getReminders()))queueMicrotask(flush);
+    }
+  }
+
+  function queue(){
+    if(!token)return;
+    dirty=true;
+    clearTimeout(timeout);
+    timeout=setTimeout(flush,150);
+  }
+
+  async function recover(){
+    try{
+      const available=await request('config');
+      if(typeof available.publicKey!=='string'||pushKey(available.publicKey).length!==65)throw new Error('通知服務尚未設定');
+      config=available;
+      subscription=await registration.pushManager.getSubscription();
+      if(token&&(!subscription||Notification.permission!=='granted')){
+        await request('reminders',{method:'DELETE',deviceToken:token}).catch(error=>{
+          if(error.status!==401)throw error;
+        });
+        setToken(null);
+      }
+      status.textContent=token?'正在同步通知設定…':'啟用後，關閉清單也可收到待辦通知。';
+      updateControls();
+      queue();
+    }catch{
+      status.textContent='通知服務尚未連線';
+      updateControls();
+    }
+  }
+
+  button.onclick=async()=>{
+    if(busy||!config)return;
+    if(!token&&config.requiresKey&&!keyInput.value.trim()){
+      status.textContent='請輸入通知啟用碼。';
+      keyInput.focus();
+      return;
+    }
+    busy=true;
+    updateControls();
+    try{
+      if(token){
+        await request('reminders',{method:'DELETE',deviceToken:token}).catch(error=>{
+          if(error.status!==401)throw error;
+        });
+        setToken(null);
+        await subscription?.unsubscribe().catch(()=>{});
+        subscription=null;
+        status.textContent='此裝置已停用背景通知';
+      }else{
+        if(Notification.permission==='denied')throw new Error('請先在瀏覽器或手機設定中允許通知。');
+        subscription??=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushKey(config.publicKey)});
+        const data=await request('devices',{
+          method:'POST',body:{subscription:subscription.toJSON(),key:keyInput.value.trim()}
+        });
+        setToken(data.token);
+        keyInput.value='';
+        status.textContent='正在同步通知設定…';
+        queue();
+      }
+    }catch(error){
+      status.textContent=Notification.permission==='denied'?'請先在瀏覽器或手機設定中允許通知。':error.message;
+    }finally{busy=false;updateControls();}
+  };
+  addEventListener('online',()=>{if(config)queue();else void recover();});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)void flush();
+    else if(config&&(!token||Notification.permission==='granted')){lastSnapshot=undefined;queue();}
+    else void recover();
+  });
+  await recover();
+  return queue;
+}

@@ -1,0 +1,12 @@
+{
+  "name": "shopping-list-pwa",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.14.0" },
+  "scripts": {
+    "dev": "node --experimental-sqlite server.js",
+    "start": "node --experimental-sqlite server.js",
+    "test": "node --experimental-sqlite --test"
+  },
+  "dependencies": { "web-push": "3.6.7" }
+}

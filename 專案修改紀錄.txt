@@ -229,6 +229,15 @@
 外部操作：尚未上傳或部署。發布時一併更新 index.html 和 sw.js。
 
 2026-12-14
+變更：新增裝置推播訂閱、設定同步、SQLite 背景排程和 Service Worker 通知。以到期時間和提前量為準，改期、完成、刪除與重複下一期會同步更新提醒。離線快取更新為 shopping-v32。
+檔案：index.html、push.js、sw.js、server.js、package.json、.gitignore、test/push.test.js、README.md、專案修改紀錄.txt。
+驗證：npm test 三項通過，涵蓋時間計算、HTTP API、伺服器重啟後排程、改期取消、重試與通知點擊。現有清單與排程欄位模擬、JavaScript 語法檢查通過。npm install 因 npm 登錄站 DNS 解析失敗，未能安裝 web-push，真實推播發送尚未驗證。
+手機瀏覽器：待實機確認啟用與真實收件。
+主畫面 PWA：待實機確認關閉後通知、取消與點擊開啟。
+待辦：安裝 web-push，部署持續運行的 HTTPS 通知服務後，再接手機實測。
+外部操作：尚未上傳、部署或發送真實通知。
+
+2026-12-14
 變更：恢復兩個頁籤卡片底部的「移到購買／移到待辦」按鈕與雙向移動操作。離線快取更新為 shopping-v28。
 檔案：index.html、sw.js、README.md、專案修改紀錄.txt。
 驗證：Node 模擬確認兩個方向的移動、品項保留與重開後狀態，sw.js 語法檢查通過。
