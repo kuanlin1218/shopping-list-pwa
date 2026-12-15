@@ -114,42 +114,56 @@ test('service worker shows the push and focuses the existing app',async()=>{
   assert.equal(focused,true);
 });
 
-test('browser connects Telegram and syncs without Web Push permission',async()=>{
-  const events=new Map(),storage=new Map(),calls=[];
-  let paired=false;
-  const ctx={Intl,URL,TextEncoder,window:{},console,setTimeout,clearTimeout,queueMicrotask,
-    document:{hidden:false,addEventListener:(type,listener)=>events.set(type,listener)},addEventListener(){},
+
+test('browser subscribes to Web Push and syncs its reminders',async()=>{
+  const storage=new Map(),calls=[];
+  const notification={permission:'granted'};
+  const publicKey=Buffer.concat([Buffer.from([4]),Buffer.alloc(64)]).toString('base64url');
+  let unsubscribed=false,flush;
+  const subscription={toJSON:()=>({endpoint:'https://web.push.apple.com/fixture'}),
+    async unsubscribe(){unsubscribed=true;}};
+  const registration={pushManager:{
+    async getSubscription(){return null;},
+    async subscribe({userVisibleOnly,applicationServerKey}){
+      assert.equal(userVisibleOnly,true);
+      assert.deepEqual(Buffer.from(applicationServerKey),Buffer.from(publicKey,'base64url'));
+      return subscription;
+    }
+  }};
+  const ctx={Intl,URL,TextEncoder,atob,window:{Notification:notification},Notification:notification,
+    setTimeout(callback){flush=callback;},clearTimeout(){},queueMicrotask,
+    document:{hidden:false,addEventListener(){}},addEventListener(){},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
     async fetch(url,options){
       const method=options.method,path=url.pathname.split('/api/push/')[1];
       calls.push({method,path,token:options.headers.Authorization});
-      if(path==='config')return Response.json({channel:'telegram',requiresKey:false});
-      if(path==='telegram/link'&&method==='POST')return Response.json({token:'device-token',url:'https://t.me/fixture_bot?start=fixture'});
-      if(path==='telegram/link')return Response.json({status:paired?'linked':'pending'});
-      if(method==='PUT')return Response.json({scheduled:1});
+      if(path==='config')return Response.json({channel:'webpush',publicKey,requiresKey:false});
+      if(path==='devices'&&method==='POST'){
+        assert.deepEqual(JSON.parse(options.body).subscription,subscription.toJSON());
+        return Response.json({token:'device-token'});
+      }
+      if(method==='PUT'){
+        assert.deepEqual(JSON.parse(options.body),{reminders:[{id:'first'}]});
+        return Response.json({scheduled:1});
+      }
       return new Response(null,{status:204});
     }
   };
   const client=readFileSync(new URL('../push.js',import.meta.url),'utf8').replaceAll('export function ','function ').replaceAll('export async function ','async function ');
   runInNewContext(client,ctx);
-  const button={},status={},keyField={},keyInput={},telegramLink={};
-  await ctx.connectReminders({apiUrl:new URL('https://fixture.org/api/push/'),getRegistration:()=>assert.fail('Telegram must not use browser permission'),
-    button,status,keyField,keyInput,telegramLink,getReminders:()=>[{id:'first'}]});
-  assert.equal(button.textContent,'連結 Telegram');
+  const button={},status={},keyField={},keyInput={value:''},apiUrl=new URL('https://fixture.org/api/push/');
+  await ctx.connectReminders({apiUrl,getRegistration:async()=>registration,
+    button,status,keyField,keyInput,getReminders:()=>[{id:'first'}]});
+  assert.equal(button.textContent,'啟用通知');
   assert.equal(keyField.hidden,true);
   await button.onclick();
-  assert.equal(telegramLink.hidden,false);
-  assert.equal(telegramLink.href,'https://t.me/fixture_bot?start=fixture');
-  // Allow initial polling to settle, then simulate returning from the Telegram app.
-  await new Promise(resolve=>setImmediate(resolve));
-  paired=true;
-  events.get('visibilitychange')();
-  await new Promise(resolve=>setTimeout(resolve,240));
-  assert.equal(button.textContent,'停用 Telegram 通知');
-  assert.equal(telegramLink.hidden,true);
-  assert.equal(status.textContent,'此裝置已啟用 Telegram 通知');
+  await flush();
+  assert.equal(button.textContent,'停用通知');
+  assert.equal(status.textContent,'此裝置已啟用背景通知');
+  assert.equal(storage.get('shopping-push-device:'+apiUrl.href),'device-token');
   assert.ok(calls.some(call=>call.method==='PUT'&&call.path==='reminders'&&call.token==='Bearer device-token'));
   await button.onclick();
   assert.ok(calls.some(call=>call.method==='DELETE'&&call.path==='reminders'));
-  assert.equal(button.textContent,'連結 Telegram');
+  assert.equal(unsubscribed,true);
+  assert.equal(storage.size,0);
 });

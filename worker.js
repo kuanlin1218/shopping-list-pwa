@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { deliveryWindow,digest,HttpError,minute,secretMatches,validateReminders,validateSubscription } from './push-protocol.js';
-import { acceptTelegramWebhook,sendTelegramReminder,startTelegramLink,telegramConfiguration,telegramLinkStatus } from './telegram.js';
 
 const maxBody=262144;
 const maxBatch=6;
@@ -10,9 +9,6 @@ const publicReminderLimit=100;
 function configuration(env){
   const {PUSH_DB:db,PUSH_ORIGIN:origin}=env;
   if(!db||!origin)throw new HttpError(503,'Cloudflare 通知服務尚未設定完成');
-  if(env.REMINDER_CHANNEL==='telegram'){
-    return {db,channel:'telegram',publicEnrollment:true,telegram:telegramConfiguration(env)};
-  }
   let privateJWK;
   try{privateJWK=JSON.parse(env.PUSH_VAPID_JWK);}catch{}
   const fields=['x','y','d'];
@@ -22,7 +18,7 @@ function configuration(env){
     throw new HttpError(503,'Cloudflare 通知服務尚未設定完成');
   }
   const publicKey=Buffer.concat([Buffer.from([4]),Buffer.from(privateJWK.x,'base64url'),Buffer.from(privateJWK.y,'base64url')]).toString('base64url');
-  return {db,channel:'webpush',privateJWK,publicKey,contact:env.PUSH_CONTACT,key:env.PUSH_ENROLLMENT_KEY,publicEnrollment};
+  return {db,privateJWK,publicKey,contact:env.PUSH_CONTACT,key:env.PUSH_ENROLLMENT_KEY,publicEnrollment};
 }
 
 async function requireCapacity(limiter,key){
@@ -56,7 +52,11 @@ async function replaceReminders(db,device,jobs,now){
   await db.batch([
     db.prepare(`DELETE FROM reminders WHERE device=? AND NOT EXISTS (
       SELECT 1 FROM json_each(?) WHERE json_extract(value,'$.id')=reminders.id
-      AND (json_extract(value,'$.sendAt')>? OR json_extract(value,'$.sendAt')=reminders.send_at)
+      AND (json_extract(value,'$.sendAt')>? OR (
+        json_extract(value,'$.sendAt')=reminders.send_at AND EXISTS (
+          SELECT 1 FROM devices WHERE token=reminders.device AND webpush_ready=1
+        )
+      ))
     )`).bind(device,snapshot,now),
     db.prepare(`INSERT INTO reminders(device,id,title,due_label,send_at,retry_at)
       SELECT ?,json_extract(job.value,'$.id'),json_extract(job.value,'$.title'),json_extract(job.value,'$.dueLabel'),
@@ -68,7 +68,8 @@ async function replaceReminders(db,device,jobs,now){
         retry_at=CASE WHEN send_at=excluded.send_at THEN retry_at ELSE excluded.retry_at END,
         delivered=CASE WHEN send_at=excluded.send_at THEN delivered ELSE 0 END,send_at=excluded.send_at
       WHERE reminders.title<>excluded.title OR reminders.due_label<>excluded.due_label OR reminders.send_at<>excluded.send_at`
-    ).bind(device,snapshot,device,now,device)
+    ).bind(device,snapshot,device,now,device),
+    db.prepare("UPDATE devices SET webpush_ready=1 WHERE token=? AND channel='webpush' AND webpush_ready=0").bind(device)
   ]);
 }
 
@@ -78,37 +79,16 @@ export async function handlePushRequest(request,env,now=Date.now()){
   const origin=request.headers.get('Origin');
   const headers={'Cache-Control':'no-store','Vary':'Origin'};
   try{
-    if(method==='POST'&&path==='/api/push/telegram/webhook'&&env.REMINDER_CHANNEL==='telegram'){
-      const {db,telegram}=configuration(env);
-      await acceptTelegramWebhook(request,db,telegram,now,readJson);
-      return new Response(null,{status:204,headers});
-    }
     if(origin===env.PUSH_ORIGIN&&origin)headers['Access-Control-Allow-Origin']=origin;
     else if(origin||method!=='GET')throw new HttpError(403,'此網頁來源未允許使用推播');
     if(method==='OPTIONS')return new Response(null,{status:204,headers:{
       ...headers,'Access-Control-Allow-Methods':'GET, POST, PUT, DELETE','Access-Control-Allow-Headers':'Authorization, Content-Type'
     }});
-    const {db,channel,publicKey,key,publicEnrollment,telegram}=configuration(env);
+    const {db,publicKey,key,publicEnrollment}=configuration(env);
     const bearer=request.headers.get('Authorization')?.match(/^Bearer ([\w-]{43})$/)?.[1];
     const device=bearer&&digest(bearer);
-    if(method==='GET'&&path==='/api/push/config')return respond({channel,publicKey,requiresKey:!publicEnrollment},200,headers);
-    if(channel==='telegram'&&path==='/api/push/telegram/link'){
-      if(method==='POST'){
-        await requireCapacity(env.PUSH_REGISTER_LIMIT,request.headers.get('CF-Connecting-IP'));
-        return respond(await startTelegramLink(db,telegram.username,now),201,headers);
-      }
-      if(method==='GET')return respond({status:await telegramLinkStatus(db,device,now)},200,headers);
-      if(method==='DELETE'){
-        if(!device)throw new HttpError(401,'缺少裝置綁定資料');
-        await requireCapacity(env.PUSH_SYNC_LIMIT,device);
-        await db.batch([
-          db.prepare('DELETE FROM telegram_links WHERE device_token=?').bind(device),
-          db.prepare("DELETE FROM devices WHERE token=? AND channel='telegram'").bind(device)
-        ]);
-        return new Response(null,{status:204,headers});
-      }
-    }
-    if(channel==='webpush'&&method==='POST'&&path==='/api/push/devices'){
+    if(method==='GET'&&path==='/api/push/config')return respond({channel:'webpush',publicKey,requiresKey:!publicEnrollment},200,headers);
+    if(method==='POST'&&path==='/api/push/devices'){
       if(publicEnrollment)await requireCapacity(env.PUSH_REGISTER_LIMIT,request.headers.get('CF-Connecting-IP'));
       const body=await readJson(request);
       if(!publicEnrollment&&!secretMatches(body?.key,key))throw new HttpError(403,'通知啟用碼不正確');
@@ -124,7 +104,7 @@ export async function handlePushRequest(request,env,now=Date.now()){
     }
     if(path==='/api/push/reminders'&&['PUT','DELETE'].includes(method)){
       if(publicEnrollment&&device)await requireCapacity(env.PUSH_SYNC_LIMIT,device);
-      if(!device||!await db.prepare('SELECT token FROM devices WHERE token=? AND channel=?').bind(device,channel).first()){
+      if(!device||!await db.prepare("SELECT token FROM devices WHERE token=? AND channel='webpush'").bind(device).first()){
         throw new HttpError(401,'請重新啟用此裝置的通知');
       }
       if(method==='DELETE'){
@@ -163,13 +143,11 @@ async function sendPush(config,subscription,payload,ttl,topic){
   return response.status;
 }
 
-export async function dispatchReminders(env,send,clock=Date.now){
+export async function dispatchReminders(env,send=sendPush,clock=Date.now){
   const config=configuration(env),{db}=config;
-  const isTelegram=config.channel==='telegram';
-  send??=isTelegram?sendTelegramReminder:sendPush;
-  if(isTelegram)await db.prepare('DELETE FROM telegram_links WHERE expires_at<=?').bind(clock()).run();
   const candidates=await db.prepare(`SELECT r.device,r.id,r.send_at FROM reminders r JOIN devices d ON d.token=r.device
-    WHERE d.channel=? AND r.delivered=0 AND r.retry_at<=? ORDER BY r.retry_at LIMIT ?`).bind(config.channel,clock(),maxBatch).all();
+    WHERE d.channel='webpush' AND d.webpush_ready=1 AND r.delivered=0 AND r.retry_at<=?
+    ORDER BY r.retry_at LIMIT ?`).bind(clock(),maxBatch).all();
   for(const candidate of candidates.results){
     const current=clock();
     const lease=current+2*minute;
@@ -183,24 +161,17 @@ export async function dispatchReminders(env,send,clock=Date.now){
     const device=await db.prepare('SELECT subscription FROM devices WHERE token=?').bind(job.device).first();
     if(!device)continue;
     const topic=digest(`${job.device}:${job.id}:${job.send_at}`).slice(0,32);
-    let status,retryAfter;
+    let status;
     try{
-      const result=await send(config,JSON.parse(device.subscription),{
+      status=await send(config,JSON.parse(device.subscription),{
         title:job.title,body:`${job.due_label} 到期`,tag:topic
       },ttl,topic);
-      status=result?.status??result;
-      retryAfter=result?.retryAfter;
-      if(isTelegram&&result?.transportError)console.warn('Telegram 連線失敗，將重試',result.transportError);
     }catch(error){console.error('推播傳送待重試',error.code??error.name);}
     if(status>=400)console.warn('推播服務拒收',status);
-    if((isTelegram&&status===403)||(!isTelegram&&[404,410].includes(status))){
+    if([404,410].includes(status)){
       await db.prepare('DELETE FROM devices WHERE token=?').bind(job.device).run();
     }
     else if((status>=200&&status<300)||[400,413].includes(status))await finish.run();
-    else if(status===429&&Number.isFinite(retryAfter)&&retryAfter>120){
-      await db.prepare('UPDATE reminders SET retry_at=? WHERE device=? AND id=? AND send_at=? AND retry_at=?')
-        .bind(clock()+retryAfter*1000,job.device,job.id,job.send_at,lease).run();
-    }
   }
 }
 

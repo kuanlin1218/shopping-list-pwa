@@ -1,11 +1,10 @@
 name = "shopping-reminders"
 main = "worker.js"
 compatibility_date = "2025-10-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "fetch_redirect_error"]
 
 [vars]
 PUSH_PUBLIC_ENROLLMENT = "true"
-REMINDER_CHANNEL = "telegram"
 
 [[ratelimits]]
 name = "PUSH_REGISTER_LIMIT"

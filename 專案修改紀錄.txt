@@ -285,3 +285,30 @@
 手機瀏覽器：待 Bot 與 Worker 部署後實測。
 主畫面 PWA：待實機確認開啟 Telegram、回到清單同步及關閉後收到訊息。
 外部操作：尚未建立 Bot、套用遠端 D1 變更、部署 Worker、上傳 GitHub 或發送真實訊息。
+
+2026-12-15
+變更：排查 Telegram 通知未送達。確認公開網頁、Telegram Worker 設定與裝置綁定正常，D1 的提醒已到期且進入重試，Worker 即時日誌顯示送出時發生 TypeError。新增發送連線錯誤診斷，隱去 Token 與網址，保留重試。
+檔案：telegram.js、worker.js、test/cloudflare.test.js、專案修改紀錄.txt。
+驗證：npm test 十項通過，Wrangler 試部署通過。現行線上版本的錯誤紀錄只含錯誤類型，尚無法確認底層連線錯誤。
+手機瀏覽器：已確認公開網頁顯示 Telegram 連結入口，待實機收件確認。
+主畫面 PWA：待新版 Worker 部署後重試，未發送測試訊息。
+外部操作：只讀取 Worker 與 D1 目前狀態，尚未重新部署或上傳 GitHub。
+
+2026-12-15
+變更：核對台北時間 09:30 的 Telegram 排程。D1 已同步，09:30:43 的線上 Worker 日誌顯示既有相容性日期不支援 fetch 的 redirect: error，請求因此未送出。在 Wrangler 加入 fetch_redirect_error，維持遇到轉址即拒絕的行為。
+檔案：wrangler.toml、專案修改紀錄.txt。
+驗證：本機 Cloudflare runtime 已接受 redirect: error，npm test 十項與 Wrangler 試部署通過。
+手機瀏覽器與主畫面 PWA：待 Worker 更新後實際確認 Telegram 收件。
+外部操作：尚未重新部署 Cloudflare 或上傳 GitHub。更新這次修正只需要部署 Worker。
+
+2026-12-15
+驗證：使用者更新 Worker 後，台北時間 09:34 的 Telegram 測試排程於 09:34:43 執行，Worker 無錯誤，D1 該筆從待發送變為已送出。以唯讀方式查核，未修改任何遠端資料或上傳檔案。
+iPhone：Telegram 端的系統通知顯示待使用者確認。
+
+2026-12-15
+變更：待辦通知改回 Web Push，移除 Telegram 連結介面、Worker 發送端點與設定指令。沿用既有裝置推播訂閱，等重新同步現有待辦後才發送提醒。舊 Telegram 排程留在 D1，更新 Worker 後即停止發送。離線快取更新為 shopping-v36。
+檔案：index.html、push.js、sw.js、worker.js、wrangler.toml、package.json、migrations/0003_webpush_ready.sql、test/cloudflare.test.js、test/push.test.js、README.md、工作交接紀錄.md。移除 telegram.js、telegram-setup.js。
+驗證：npm test 八項通過，涵蓋 Apple Web Push 加密、訂閱、排程同步、舊排程隔離與 Service Worker 通知。node --check 與 npx --no-install wrangler deploy --dry-run 通過。
+手機瀏覽器：待實機確認新版載入與從主畫面開啟提示。
+主畫面 PWA：待實機確認啟用、同步、關閉清單後收到系統通知。
+外部操作：待套用 D1 遷移、部署 Worker 和上傳 GitHub Pages。

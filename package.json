@@ -7,9 +7,7 @@
     "dev": "node --experimental-sqlite server.js",
     "start": "node --experimental-sqlite server.js",
     "test": "node --experimental-sqlite --test",
-    "push:secrets": "node cloudflare-secrets.js",
-    "telegram:prepare": "node telegram-setup.js prepare",
-    "telegram:webhook": "node telegram-setup.js webhook"
+    "push:secrets": "node cloudflare-secrets.js"
   },
   "dependencies": { "web-push": "3.6.7" },
   "devDependencies": { "wrangler": "^4.0.0" }
