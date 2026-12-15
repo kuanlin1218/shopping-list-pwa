@@ -40,10 +40,15 @@ export async function connectReminders({apiUrl,getRegistration,button,status,key
   }
 
   function updateControls(){
-    button.textContent=token?'停用通知':'啟用通知';
-    button.disabled=busy;
-    button.hidden=!config;
-    keyField.hidden=!config?.requiresKey||Boolean(token);
+    button.setAttribute('aria-pressed',String(Boolean(token)));
+    button.disabled=busy||!config;
+    if(!config?.requiresKey||token)keyField.hidden=true;
+  }
+
+  function setStatus(message,state){
+    status.textContent=message;
+    button.dataset.state=state;
+    button.title=state==='on'?'停用通知':state==='off'?'啟用通知':message;
   }
 
   function setToken(value){
@@ -69,18 +74,18 @@ export async function connectReminders({apiUrl,getRegistration,button,status,key
       });
       if(deviceToken===token){
         lastSnapshot=snapshot;
-        status.textContent='此裝置已啟用背景通知';
+        setStatus('此裝置已啟用背景通知','on');
       }
     }catch(error){
       if(deviceToken===token){
         if(error.status===401){
           setToken(null);
-          status.textContent='通知訂閱已失效，請重新啟用。';
+          setStatus('通知訂閱已失效，請重新啟用。','error');
         }else if(error.status===400){
-          status.textContent=error.message;
+          setStatus(error.message,'error');
         }else{
           dirty=true;
-          status.textContent='通知設定尚未同步，連線後會重試。';
+          setStatus('通知設定尚未同步，連線後會重試。','error');
           timeout=setTimeout(flush,error.status===429?60000:30000);
         }
       }
@@ -102,7 +107,7 @@ export async function connectReminders({apiUrl,getRegistration,button,status,key
       const available=await request('config');
       registration=await getRegistration();
       if(!registration||!('pushManager' in registration)||!('Notification' in window)){
-        status.textContent='此瀏覽器無法使用背景通知。iPhone 請從主畫面開啟。';
+        setStatus('此瀏覽器無法使用背景通知。iPhone 請從主畫面開啟。','error');
         return;
       }
       if(typeof available.publicKey!=='string'||pushKey(available.publicKey).length!==65)throw new Error('通知服務尚未設定');
@@ -123,11 +128,12 @@ export async function connectReminders({apiUrl,getRegistration,button,status,key
         });
         setToken(null);
       }
-      status.textContent=token?'正在同步通知設定…':'啟用後，關閉清單也可收到待辦通知。';
+      if(token)setStatus('正在同步通知設定…','pending');
+      else setStatus('背景通知已停用。','off');
       updateControls();
       queue();
     }catch{
-      status.textContent='通知服務尚未連線';
+      setStatus('通知服務尚未連線','error');
       updateControls();
     }
   }
@@ -135,12 +141,14 @@ export async function connectReminders({apiUrl,getRegistration,button,status,key
   button.onclick=async()=>{
     if(busy||!config)return;
     if(!token&&config.requiresKey&&!keyInput.value.trim()){
-      status.textContent='請輸入通知啟用碼。';
+      keyField.hidden=false;
+      setStatus('請輸入通知啟用碼。','off');
       keyInput.focus();
       return;
     }
     busy=true;
     updateControls();
+    setStatus(token?'正在停用通知…':'正在啟用通知…','pending');
     try{
       if(token){
         await request('reminders',{method:'DELETE',deviceToken:token}).catch(error=>{
@@ -149,7 +157,7 @@ export async function connectReminders({apiUrl,getRegistration,button,status,key
         setToken(null);
         await subscription?.unsubscribe().catch(()=>{});
         subscription=null;
-        status.textContent='此裝置已停用背景通知';
+        setStatus('此裝置已停用背景通知','off');
       }else{
         if(Notification.permission==='denied')throw new Error('請先在瀏覽器或手機設定中允許通知。');
         subscription??=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushKey(config.publicKey)});
@@ -158,11 +166,11 @@ export async function connectReminders({apiUrl,getRegistration,button,status,key
         });
         setToken(data.token);
         keyInput.value='';
-        status.textContent='正在同步通知設定…';
+        setStatus('正在同步通知設定…','pending');
         queue();
       }
     }catch(error){
-      status.textContent=window.Notification?.permission==='denied'?'請先在瀏覽器或手機設定中允許通知。':error.message;
+      setStatus(window.Notification?.permission==='denied'?'請先在瀏覽器或手機設定中允許通知。':error.message,'error');
     }finally{busy=false;updateControls();}
   };
   addEventListener('online',()=>{if(config)queue();else void recover();});
