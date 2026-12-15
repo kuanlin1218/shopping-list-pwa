@@ -72,7 +72,6 @@ form{display:flex;align-items:center;gap:12px;margin-top:12px}
 .push-settings label{display:flex;align-items:center;gap:6px}
 .push-settings input{width:9em;border-bottom:1px solid var(--line)}
 .push-settings button{min-height:44px}
-.push-settings a{display:inline-flex;align-items:center;min-height:44px;color:var(--accent)}
 .push-status{color:var(--muted)}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);max-width:528px;margin:auto;display:flex;justify-content:space-between;align-items:center;background:var(--ink);color:var(--bg);padding:4px 16px;border-radius:12px}
 #toast button{color:inherit;font-weight:700}
@@ -157,7 +156,6 @@ button.icon{display:grid;place-items:center;width:40px;height:40px;flex:none;pad
   <div id="push-settings" class="push-settings">
     <label id="push-key-field" hidden>通知啟用碼<input id="push-key" type="password" autocomplete="off"></label>
     <button id="push-toggle" type="button" hidden>啟用通知</button>
-    <a id="telegram-link" target="_blank" rel="noopener noreferrer" hidden>開啟 Telegram</a>
     <span id="push-status" class="push-status" role="status"></span>
   </div>
 </div>
@@ -959,7 +957,7 @@ async function initializeNotifications(){
     syncReminders=await connectReminders({
       apiUrl:new URL('/api/push/',origin||location.href),button:$('push-toggle'),status,
       async getRegistration(){return 'PushManager' in window&&(await registration)?navigator.serviceWorker.ready:null;},
-      keyField:$('push-key-field'),keyInput:$('push-key'),telegramLink:$('telegram-link'),getReminders
+      keyField:$('push-key-field'),keyInput:$('push-key'),getReminders
     });
   }catch{status.textContent='通知服務尚未連線';}
 }
