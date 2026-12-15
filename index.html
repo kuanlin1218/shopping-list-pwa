@@ -199,11 +199,11 @@ let activeMode='tasks';
 let taskAvailabilityTimer;
 const taskAvailabilityViews=[];
 const photoViews=new Map(),photoJobs=new Set();
-const load=k=>{try{const v=JSON.parse(localStorage.getItem(k));if(Array.isArray(v))return v}catch{}return []};
-items=load(KEY);stores=load(SKEY);
+const load=(k,fallback=[])=>{try{const v=JSON.parse(localStorage.getItem(k));if(Array.isArray(v))return v}catch{}return fallback};
+items=load(KEY);stores=load(SKEY,null);
 try{if(localStorage.getItem(MODE_KEY)==='shopping')activeMode='shopping'}catch{}
 const uid=()=>Date.now()+Math.random();
-if(!stores.length)stores=[{id:uid(),name:'',kind:'tasks'}];
+if(!stores||(!stores.length&&items.length))stores=[{id:uid(),name:'',kind:'tasks'}];
 // 既有清單沿用目前的待辦分類，品項與照片仍使用原本的識別碼。
 for(const store of stores)store.kind??='tasks';
 for(const i of items)if(!stores.some(s=>s.id===i.store))i.store=stores[0].id;
@@ -874,12 +874,9 @@ function section(s){
     switchMode(destination);
     $(destination+'-tab').focus();
   };
-  const actions=el('footer',{className:'card-actions'},...(schedule?[schedule.notice,schedule.clear]:[]),move);
-  if(!shopping||stores.length>1){
-    const del=iconButton('del','刪除'+mode.group);
-    del.onclick=()=>remove(()=>false,'已刪除'+mode.group,[s]);
-    actions.append(del);
-  }
+  const del=iconButton('del','刪除'+mode.group);
+  del.onclick=()=>remove(()=>false,'已刪除'+mode.group,[s]);
+  const actions=el('footer',{className:'card-actions'},...(schedule?[schedule.notice,schedule.clear]:[]),move,del);
   const mine=items.filter(i=>i.store===s.id).sort((a,b)=>a.done-b.done);
   const list=el('ul',{},...mine.map(item=>row(item,shopping)));
   if(!shopping)bindSort(list,row=>{items=sortedEntries(items,list,row,item=>item.store===s.id);});
