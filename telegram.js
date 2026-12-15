@@ -11,11 +11,20 @@ export function telegramConfiguration(env){
   return {token,username,secret};
 }
 
-export async function telegramApi(token,method,body,fetcher=fetch){
-  const response=await fetcher(`https://api.telegram.org/bot${token}/${method}`,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
-    redirect:'error',signal:AbortSignal.timeout(8000)
-  });
+export async function telegramApi(token,method,body,fetcher=(...args)=>globalThis.fetch(...args)){
+  let response;
+  try{
+    response=await fetcher(`https://api.telegram.org/bot${token}/${method}`,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+      redirect:'error',signal:AbortSignal.timeout(8000)
+    });
+  }catch(error){
+    const describe=value=>String(value??'')
+      .replaceAll(token,'[Token]').replace(/https?:\/\/[^\s]+/gi,'[網址]')
+      .replace(/\b\d+:[\w-]{8,}\b/g,'[Token]').replace(/[\r\n]/g,' ').slice(0,160);
+    return {status:0,transportError:{name:describe(error?.name),message:describe(error?.message),
+      cause:describe(error?.cause?.code??error?.cause?.message)}};
+  }
   const result=await response.json().catch(()=>null);
   if(response.ok&&result?.ok)return {status:200,result:result.result};
   return {status:result?.error_code??(response.ok?502:response.status),retryAfter:result?.parameters?.retry_after};

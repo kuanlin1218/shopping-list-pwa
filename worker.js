@@ -190,6 +190,7 @@ export async function dispatchReminders(env,send,clock=Date.now){
       },ttl,topic);
       status=result?.status??result;
       retryAfter=result?.retryAfter;
+      if(isTelegram&&result?.transportError)console.warn('Telegram 連線失敗，將重試',result.transportError);
     }catch(error){console.error('推播傳送待重試',error.code??error.name);}
     if(status>=400)console.warn('推播服務拒收',status);
     if((isTelegram&&status===403)||(!isTelegram&&[404,410].includes(status))){
