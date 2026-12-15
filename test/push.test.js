@@ -113,3 +113,43 @@ test('service worker shows the push and focuses the existing app',async()=>{
   await new Promise(resolve=>listeners.get('notificationclick')({notification:{close(){}},waitUntil:resolve}));
   assert.equal(focused,true);
 });
+
+test('browser connects Telegram and syncs without Web Push permission',async()=>{
+  const events=new Map(),storage=new Map(),calls=[];
+  let paired=false;
+  const ctx={Intl,URL,TextEncoder,window:{},console,setTimeout,clearTimeout,queueMicrotask,
+    document:{hidden:false,addEventListener:(type,listener)=>events.set(type,listener)},addEventListener(){},
+    localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
+    async fetch(url,options){
+      const method=options.method,path=url.pathname.split('/api/push/')[1];
+      calls.push({method,path,token:options.headers.Authorization});
+      if(path==='config')return Response.json({channel:'telegram',requiresKey:false});
+      if(path==='telegram/link'&&method==='POST')return Response.json({token:'device-token',url:'https://t.me/fixture_bot?start=fixture'});
+      if(path==='telegram/link')return Response.json({status:paired?'linked':'pending'});
+      if(method==='PUT')return Response.json({scheduled:1});
+      return new Response(null,{status:204});
+    }
+  };
+  const client=readFileSync(new URL('../push.js',import.meta.url),'utf8').replaceAll('export function ','function ').replaceAll('export async function ','async function ');
+  runInNewContext(client,ctx);
+  const button={},status={},keyField={},keyInput={},telegramLink={};
+  await ctx.connectReminders({apiUrl:new URL('https://fixture.org/api/push/'),getRegistration:()=>assert.fail('Telegram must not use browser permission'),
+    button,status,keyField,keyInput,telegramLink,getReminders:()=>[{id:'first'}]});
+  assert.equal(button.textContent,'連結 Telegram');
+  assert.equal(keyField.hidden,true);
+  await button.onclick();
+  assert.equal(telegramLink.hidden,false);
+  assert.equal(telegramLink.href,'https://t.me/fixture_bot?start=fixture');
+  // Allow initial polling to settle, then simulate returning from the Telegram app.
+  await new Promise(resolve=>setImmediate(resolve));
+  paired=true;
+  events.get('visibilitychange')();
+  await new Promise(resolve=>setTimeout(resolve,240));
+  assert.equal(button.textContent,'停用 Telegram 通知');
+  assert.equal(telegramLink.hidden,true);
+  assert.equal(status.textContent,'此裝置已啟用 Telegram 通知');
+  assert.ok(calls.some(call=>call.method==='PUT'&&call.path==='reminders'&&call.token==='Bearer device-token'));
+  await button.onclick();
+  assert.ok(calls.some(call=>call.method==='DELETE'&&call.path==='reminders'));
+  assert.equal(button.textContent,'連結 Telegram');
+});

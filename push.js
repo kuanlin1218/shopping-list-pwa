@@ -19,13 +19,12 @@ function pushKey(publicKey){
   return Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
 }
 
-export async function connectReminders({apiUrl,registration,button,status,keyField,keyInput,getReminders}){
-  if(!registration||!('pushManager' in registration)||!('Notification' in window)){
-    status.textContent='此瀏覽器無法使用背景通知。iPhone 請從主畫面開啟。';
-    return null;
-  }
-  const storageKey='shopping-push-device:'+apiUrl.href;
-  let token=localStorage.getItem(storageKey),config,subscription;
+export async function connectReminders({apiUrl,getRegistration,button,status,keyField,keyInput,telegramLink,getReminders}){
+  const baseStorageKey='shopping-push-device:'+apiUrl.href;
+  const pairingKey='shopping-telegram-pair:'+apiUrl.href;
+  const isTelegram=()=>config?.channel==='telegram';
+  const deviceKey=()=>baseStorageKey+(isTelegram()?':telegram':'');
+  let token,config,registration,subscription,pairing,pairTimer,checking=false;
   let busy=false,syncing=false,dirty=false,lastSnapshot,timeout;
 
   async function request(path,{method='GET',body,deviceToken,keepalive=false}={}){
@@ -44,18 +43,53 @@ export async function connectReminders({apiUrl,registration,button,status,keyFie
   }
 
   function updateControls(){
-    button.textContent=token?'停用通知':'啟用通知';
+    if(isTelegram())button.textContent=token?'停用 Telegram 通知':pairing?'取消連結':'連結 Telegram';
+    else button.textContent=token?'停用通知':'啟用通知';
     button.disabled=busy;
     button.hidden=!config;
     keyField.hidden=!config?.requiresKey||Boolean(token);
+    telegramLink.hidden=!isTelegram()||!pairing;
+    if(isTelegram()&&pairing)telegramLink.href=pairing.url;
   }
 
   function setToken(value){
     token=value;
-    if(value)localStorage.setItem(storageKey,value);
-    else localStorage.removeItem(storageKey);
+    if(value)localStorage.setItem(deviceKey(),value);
+    else localStorage.removeItem(deviceKey());
     lastSnapshot=undefined;
     updateControls();
+  }
+
+  function setPairing(value){
+    pairing=value;
+    if(value)localStorage.setItem(pairingKey,JSON.stringify(value));
+    else localStorage.removeItem(pairingKey);
+    updateControls();
+  }
+
+  async function checkPairing(){
+    clearTimeout(pairTimer);
+    if(!pairing||checking||busy||document.hidden)return;
+    const pending=pairing;
+    checking=true;
+    try{
+      const result=await request('telegram/link',{deviceToken:pending.token});
+      if(pairing!==pending||busy)return;
+      if(result.status==='linked'){
+        setToken(pending.token);
+        setPairing(null);
+        status.textContent='Telegram 已連結，正在同步提醒…';
+        queue();
+      }else if(result.status==='expired'){
+        setPairing(null);
+        status.textContent='連結已過期，請重新連結 Telegram。';
+      }
+    }catch{
+      if(pairing===pending)status.textContent='暫時無法確認 Telegram，連線後會重試。';
+    }finally{
+      checking=false;
+      if(pairing&&!document.hidden)pairTimer=setTimeout(checkPairing,4000);
+    }
   }
 
   async function flush(){
@@ -71,16 +105,21 @@ export async function connectReminders({apiUrl,registration,button,status,keyFie
       await request('reminders',{
         method:'PUT',body:{reminders:jobs},deviceToken,keepalive:new TextEncoder().encode(snapshot).length<60000
       });
-      if(deviceToken===token){lastSnapshot=snapshot;status.textContent='此裝置已啟用背景通知';}
+      if(deviceToken===token){
+        lastSnapshot=snapshot;
+        status.textContent=isTelegram()?'此裝置已啟用 Telegram 通知':'此裝置已啟用背景通知';
+      }
     }catch(error){
       if(deviceToken===token){
         if(error.status===401){
           setToken(null);
           status.textContent='通知訂閱已失效，請重新啟用。';
+        }else if(error.status===400){
+          status.textContent=error.message;
         }else{
           dirty=true;
           status.textContent='通知設定尚未同步，連線後會重試。';
-          timeout=setTimeout(flush,30000);
+          timeout=setTimeout(flush,error.status===429?60000:30000);
         }
       }
     }finally{
@@ -99,8 +138,27 @@ export async function connectReminders({apiUrl,registration,button,status,keyFie
   async function recover(){
     try{
       const available=await request('config');
+      if(available.channel==='telegram'){
+        config=available;
+        token=localStorage.getItem(deviceKey());
+        if(!token){
+          try{pairing=JSON.parse(localStorage.getItem(pairingKey));}catch{setPairing(null);}
+        }
+        status.textContent=token?'正在同步 Telegram 提醒…':pairing
+          ?'在 Telegram 點「開始」，再回到清單。':'連結 Telegram 後，可在私聊收到待辦提醒。';
+        updateControls();
+        if(pairing)void checkPairing();
+        queue();
+        return;
+      }
+      registration=await getRegistration();
+      if(!registration||!('pushManager' in registration)||!('Notification' in window)){
+        status.textContent='此瀏覽器無法使用背景通知。iPhone 請從主畫面開啟。';
+        return;
+      }
       if(typeof available.publicKey!=='string'||pushKey(available.publicKey).length!==65)throw new Error('通知服務尚未設定');
       config=available;
+      token=localStorage.getItem(deviceKey());
       subscription=await registration.pushManager.getSubscription();
       const currentKey=subscription?.options?.applicationServerKey;
       if(currentKey){
@@ -142,7 +200,17 @@ export async function connectReminders({apiUrl,registration,button,status,keyFie
         setToken(null);
         await subscription?.unsubscribe().catch(()=>{});
         subscription=null;
-        status.textContent='此裝置已停用背景通知';
+        status.textContent=isTelegram()?'此裝置已停用 Telegram 通知':'此裝置已停用背景通知';
+      }else if(isTelegram()){
+        if(pairing){
+          await request('telegram/link',{method:'DELETE',deviceToken:pairing.token});
+          setPairing(null);
+          status.textContent='已取消連結 Telegram。';
+        }else{
+          const data=await request('telegram/link',{method:'POST'});
+          setPairing(data);
+          status.textContent='點「開啟 Telegram」，在 Bot 私聊點「開始」，再回到清單。';
+        }
       }else{
         if(Notification.permission==='denied')throw new Error('請先在瀏覽器或手機設定中允許通知。');
         subscription??=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushKey(config.publicKey)});
@@ -155,13 +223,17 @@ export async function connectReminders({apiUrl,registration,button,status,keyFie
         queue();
       }
     }catch(error){
-      status.textContent=Notification.permission==='denied'?'請先在瀏覽器或手機設定中允許通知。':error.message;
-    }finally{busy=false;updateControls();}
+      status.textContent=!isTelegram()&&window.Notification?.permission==='denied'?'請先在瀏覽器或手機設定中允許通知。':error.message;
+    }finally{busy=false;updateControls();if(pairing)void checkPairing();}
   };
-  addEventListener('online',()=>{if(config)queue();else void recover();});
+  addEventListener('online',()=>{if(config){queue();if(pairing)void checkPairing();}else void recover();});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden)void flush();
-    else if(config&&(!token||Notification.permission==='granted')){lastSnapshot=undefined;queue();}
+    else if(config&&(isTelegram()||!token||Notification.permission==='granted')){
+      lastSnapshot=undefined;
+      queue();
+      if(pairing)void checkPairing();
+    }
     else void recover();
   });
   await recover();

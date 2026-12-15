@@ -277,3 +277,11 @@
 手機瀏覽器：待實機確認提示與瀏覽器安裝選項。
 主畫面 PWA：待實機確認版本更新與提示顯示。
 外部操作：尚未上傳或部署。發布時一併更新 index.html 和 sw.js。
+
+2026-12-15
+變更：新增 Telegram Bot 待辦提醒。Cloudflare Worker 預設使用 Telegram，D1 保留原有資料並新增一次性裝置綁定。沿用待辦日期、時間、提前量及重複規則，提醒送至各裝置連結的私聊。離線快取更新為 shopping-v35。
+檔案：index.html、push.js、sw.js、worker.js、telegram.js、telegram-setup.js、wrangler.toml、migrations/0002_telegram.sql、package.json、package-lock.json、test/cloudflare.test.js、test/push.test.js、README.md、專案修改紀錄.txt。
+驗證：npm test 九項及 Wrangler 試部署通過。確認一次性連結、私聊驗證、裝置隔離、設定同步、舊推播排程隔離與既有功能。此前排查發現已部署的 Web Push 套件使用舊 aesgcm，本機 Web Push 備用實作已改用 aes128gcm 並通過格式測試。
+手機瀏覽器：待 Bot 與 Worker 部署後實測。
+主畫面 PWA：待實機確認開啟 Telegram、回到清單同步及關閉後收到訊息。
+外部操作：尚未建立 Bot、套用遠端 D1 變更、部署 Worker、上傳 GitHub 或發送真實訊息。

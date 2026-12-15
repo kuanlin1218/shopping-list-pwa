@@ -5,6 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 PUSH_PUBLIC_ENROLLMENT = "true"
+REMINDER_CHANNEL = "telegram"
 
 [[ratelimits]]
 name = "PUSH_REGISTER_LIMIT"

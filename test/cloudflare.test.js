@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createECDH, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import worker,{ buildReminderRequest,dispatchReminders,handlePushRequest } from '../worker.js';
+import { telegramApi } from '../telegram.js';
 
 test('outbound Apple Web Push uses RFC 8291 aes128gcm and the existing VAPID key',async()=>{
   const {privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
@@ -27,6 +28,7 @@ function makeD1(){
   const sqlite=new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   sqlite.exec(readFileSync(new URL('../migrations/0001_push.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0002_telegram.sql',import.meta.url),'utf8'));
   function statement(sql,args=[]){
     const query=sqlite.prepare(sql);
     return {
@@ -169,4 +171,76 @@ test('public enrollment isolates devices and applies rate and reminder limits',a
     assert.equal(rateLimited.status,429);
     assert.equal(rateLimited.headers.get('Retry-After'),'60');
   }finally{db.close();}
+});
+
+test('Telegram pairs a private chat with one device and sends only to that chat',async()=>{
+  const db=makeD1();
+  const limiter={async limit(){return {success:true};}};
+  const env={PUSH_DB:db,PUSH_ORIGIN:'https://list.example.org',REMINDER_CHANNEL:'telegram',
+    TELEGRAM_BOT_TOKEN:'12345:fake_token',TELEGRAM_BOT_USERNAME:'fixture_reminder_bot',
+    TELEGRAM_WEBHOOK_SECRET:'_'.repeat(43),PUSH_REGISTER_LIMIT:limiter,PUSH_SYNC_LIMIT:limiter};
+  let now=Date.now();
+  const url='https://reminders.example.org/api/push/';
+  const api=(path,method='GET',body,token)=>handlePushRequest(new Request(url+path,{
+    method,body:body&&JSON.stringify(body),headers:{'Content-Type':'application/json',Origin:env.PUSH_ORIGIN,
+      'CF-Connecting-IP':'192.0.2.1',...(token?{Authorization:'Bearer '+token}:{})}
+  }),env,now);
+  async function webhook(link,chatId,type='private',secret=env.TELEGRAM_WEBHOOK_SECRET){
+    const code=new URL(link.url).searchParams.get('start');
+    return handlePushRequest(new Request(url+'telegram/webhook',{method:'POST',headers:{
+      'Content-Type':'application/json','X-Telegram-Bot-Api-Secret-Token':secret
+    },body:JSON.stringify({message:{text:'/start '+code,chat:{id:chatId,type},from:{id:chatId}}})}),env,now);
+  }
+  const linkStatus=async link=>(await (await api('telegram/link','GET',undefined,link.token)).json()).status;
+  const sync=(link,title)=>api('reminders','PUT',{reminders:[{id:'same-id',title,dueLabel:'今天 09:00',sendAt:now+1000}]},link.token);
+  try{
+    const config=await (await api('config')).json();
+    assert.deepEqual(config,{channel:'telegram',requiresKey:false});
+    const first=await (await api('telegram/link','POST')).json(),second=await (await api('telegram/link','POST')).json();
+    assert.match(first.url,/^https:\/\/t\.me\/fixture_reminder_bot\?start=[\w-]{32}$/);
+    assert.ok(!first.url.includes(first.token));
+    assert.equal(await linkStatus(first),'pending');
+    assert.equal((await webhook(first,11,'private','incorrect')).status,403);
+    await webhook(first,11,'group');
+    assert.equal(await linkStatus(first),'pending');
+    assert.equal((await sync(first,'不能排程')).status,401);
+    await webhook(first,11);
+    await webhook(first,99);
+    await webhook(second,22);
+    assert.equal(await linkStatus(first),'linked');
+    assert.equal(await linkStatus(second),'linked');
+    assert.equal((await sync(first,'第一台')).status,200);
+    assert.equal((await sync(second,'第二台')).status,200);
+    const legacy='0'.repeat(64);
+    await db.prepare('INSERT INTO devices VALUES (?,?,?,?)').bind(legacy,'legacy','{}','webpush').run();
+    await db.prepare('INSERT INTO reminders VALUES (?,?,?,?,?,?,?)').bind(legacy,'legacy','old','old',now,now,0).run();
+    now+=1100;
+    const sent=[];
+    await dispatchReminders(env,async(_settings,target,payload)=>{
+      sent.push([target.chatId,payload.title]);
+      return {status:200};
+    },()=>now);
+    assert.deepEqual(sent.sort((a,b)=>a[0]-b[0]),[[11,'第一台'],[22,'第二台']]);
+    assert.equal((await api('reminders','DELETE',undefined,first.token)).status,204);
+    assert.equal(await linkStatus(first),'expired');
+    assert.equal(await linkStatus(second),'linked');
+    const canceled=await (await api('telegram/link','POST')).json();
+    assert.equal((await api('telegram/link','DELETE',undefined,canceled.token)).status,204);
+    await webhook(canceled,33);
+    assert.equal(await linkStatus(canceled),'expired');
+    const expired=await (await api('telegram/link','POST')).json();
+    now+=10*60000+1;
+    await webhook(expired,44);
+    assert.equal(await linkStatus(expired),'expired');
+  }finally{db.close();}
+});
+
+test('Telegram sender handles provider throttling without exposing message data',async()=>{
+  const response=await telegramApi('12345:fixture','sendMessage',{chat_id:123,text:'待辦提醒'},async(url,request)=>{
+    assert.equal(url,'https://api.telegram.org/bot12345:fixture/sendMessage');
+    assert.equal(JSON.parse(request.body).chat_id,123);
+    assert.equal(request.redirect,'error');
+    return Response.json({ok:false,error_code:429,parameters:{retry_after:150}},{status:429});
+  });
+  assert.deepEqual(response,{status:429,retryAfter:150});
 });
